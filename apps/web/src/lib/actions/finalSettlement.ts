@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { plainMessage } from "@/lib/messages/plain";
 
 /**
  * The final settlement statement's steps (migration 20270126000800). Each action only passes what the person typed to the database function,
@@ -25,8 +26,8 @@ const typed = (formData: FormData): Record<string, string> => Object.fromEntries
  * grant, an unexpected database error) gets the plain fallback, so no technical wording reaches the screen.
  */
 function plain(error: { message?: string; code?: string }, fallback: string): string {
-  const own = error.code === "P0001" || error.code === "40001" || (error.code === "42501" && !/^permission denied/i.test(error.message ?? ""));
-  return own && error.message ? error.message : fallback;
+  const own = error.code === "P0001" || error.code === "40001" || (error.code === "42501" && !/^permission denied/i.test((error?.message ?? "")));
+  return own ? plainMessage(error.message, fallback) : fallback;
 }
 
 const saveSchema = z.object({ employeeId: uuid, fingerprint: z.string().min(1), note: text(2000) });

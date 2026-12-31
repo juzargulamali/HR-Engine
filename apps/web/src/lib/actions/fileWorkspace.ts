@@ -25,6 +25,7 @@ import { sweepOrphanObjects } from "@/lib/m365/orphans";
 import { containerBlock, routeOpenWorkspace, directOpenBlock, directAddressAllowed, checkBudget } from "@/lib/m365/fm1/actionsCore";
 import { recordFileCheckFailure } from "@/lib/fm2/checkRecord";
 import { beginTransfer, closeTransfer, trackTransfer, transferKey } from "@/lib/m365/fm1/transfers";
+import { plainMessage } from "@/lib/messages/plain";
 
 // The staff-facing cloud-file actions. ORDER IS THE SAFETY RULE: every action first asks, with no cloud contact at all, (1) are both environment switches on, (2) is the company
 // switch on (a failed read of it means off), (3) may THIS person do THIS here (decided in the database), (4) is the recorded workspace the configured site and library. Only
@@ -52,12 +53,12 @@ async function gate(client: SupabaseClient, kind: "enquiry" | "project", scopeId
   try {
     if (!(await rt.deps.store.isEnabled())) return { stop: { ok: false, message: "The Microsoft file integration is not switched on for you on this record.", off: true } };
     authority = (await rt.deps.store.authority?.(kind, scopeId, o.taskId ?? null)) ?? null;
-  } catch (e) { return { stop: { ok: false, message: e instanceof PermissionUnreadable ? e.message : "Microsoft availability could not be checked. Nothing was changed. Try again." } }; }
+  } catch (e) { return { stop: { ok: false, message: e instanceof PermissionUnreadable ? plainMessage(e.message) : "Microsoft availability could not be checked. Nothing was changed. Try again." } }; }
   const rank = { read: 1, task: 2, provision: 3 } as const;
   if (!authority || rank[authority] < rank[o.need]) return { stop: { ok: false, message: o.need === "provision" ? "Only the person who manages this can prepare its working folder." : "You do not have access to this working folder." } };
   let ws: Workspace | null = null;
   try { ws = await rt.deps.store.getWorkspace(kind, scopeId); }
-  catch (e) { return { stop: { ok: false, message: e instanceof IncompatibleScope ? e.message : "The working folder could not be read. Nothing was changed." } }; }
+  catch (e) { return { stop: { ok: false, message: e instanceof IncompatibleScope ? plainMessage(e.message) : "The working folder could not be read. Nothing was changed." } }; }
   if (o.requireWorkspace && !ws) return { stop: { ok: false, message: "There is no working folder yet. The person who manages this prepares it first." } };
   if (ws) { const paused = await containerBlock(client, ws.id); if (paused) return { stop: { ok: false, message: paused } }; }   // FM1: a job folder being moved or under review pauses file actions (fail closed)
   return { rt, ws, authority, scope };
@@ -79,7 +80,7 @@ export async function getWorkspaceView(kind: "enquiry" | "project", scopeId: str
     return ws ? { mode: "ready", label: rt.label, test: rt.test, path: ws.pathKey, observed: null, lastChecked: (await rt.deps.store.lastChecked?.(ws.id)) ?? null, canOpen, canSubmit: rt.deps.port.provesProtection === true } : { mode: "none", label: rt.label, test: rt.test, canOpen };
   } catch (e) {
     console.error("[files] workspace view failed", (e as Error).message);
-    return { mode: "failed", message: e instanceof IncompatibleScope || e instanceof PermissionUnreadable ? e.message : "The working folder could not be loaded. Nothing was changed." };
+    return { mode: "failed", message: e instanceof IncompatibleScope || e instanceof PermissionUnreadable ? plainMessage(e.message) : "The working folder could not be loaded. Nothing was changed." };
   }
 }
 
@@ -211,7 +212,7 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
   const { data: au } = await client.auth.getUser(); const me = au.user?.id ?? null;
   // CLAIM (workspace, item, revision) BEFORE any side effect: a simultaneous attach is told it is busy and stores nothing; a retry after a lost reply finds the finished file.
   const claim = await adm.rpc("crm_file_cloud_claim", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId });
-  if (claim.error) return { ok: false, message: claim.error.message.replace(/^.*?:\s*/, "") || "The file could not be attached." };
+  if (claim.error) return { ok: false, message: plainMessage(claim.error.message.replace(/^.*?:\s*/, ""), "The file could not be attached.") };
   const cs = (claim.data ?? {}) as { state?: string; file_id?: string; token?: string; stale_path?: string };
   if (cs.state === "busy") return { ok: false, message: "This file is already being attached. Wait a moment, then check the row." };
   let fileId: string | null = cs.state === "done" ? cs.file_id ?? null : null;
@@ -246,7 +247,7 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
     if (ms) { await release(); return { ok: false, message: ms }; }
     const intentRes = await client.rpc("crm_create_upload_intent", { p_opportunity_id: p.data.opportunityId, p_original_name: item.name, p_mime_type: mime, p_size_bytes: bytes.length, p_safe_name: sanitizeCrmFileName(item.name), p_purpose: purpose, p_label: req.label });
     const intent = (intentRes.data as { intent_id: string }[] | null)?.[0];
-    if (intentRes.error || !intent) { await release(); return { ok: false, message: (intentRes.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") }; }
+    if (intentRes.error || !intent) { await release(); return { ok: false, message: plainMessage(intentRes.error?.message?.replace(/^.*?:\s*/, ""), "The file could not be attached.") }; }
     const got = await client.rpc("crm_get_upload_intent", { p_intent_id: intent.intent_id });
     const row = (got.data as { id: string; final_path: string }[] | null)?.[0];
     if (!row) { await release(); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
@@ -263,16 +264,16 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
       // The reply may have been lost AFTER the database committed: look at the durable result before touching the bytes. Only a path with no registered file is removed.
       const committed = await adm.from("crm_files").select("id").eq("storage_path", row.final_path).is("deleted_at", null).maybeSingle();
       if (committed.data?.id) fileId = String(committed.data.id);
-      else if (!committed.error) { await release(); await sweepOrphanObjects(adm, me, p.data.opportunityId); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }   // a negative live lookup is not proof (a delayed transaction may still commit): the durable check decides
+      else if (!committed.error) { await release(); await sweepOrphanObjects(adm, me, p.data.opportunityId); return { ok: false, message: plainMessage(reg.error?.message?.replace(/^.*?:\s*/, ""), "The file could not be registered.") }; }   // a negative live lookup is not proof (a delayed transaction may still commit): the durable check decides
       else return { ok: false, message: "The file may have been added. Check the row, then try again if it is missing." };   // unknown: nothing is deleted
     } else fileId = String(reg.data);
     }
   }
   const made = await adm.rpc("crm_file_attach_cloud", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_file: fileId, p_name: item.name, p_size: item.size, p_token: token });
-  if (made.error || !made.data) return { ok: false, message: (made.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
+  if (made.error || !made.data) return { ok: false, message: plainMessage(made.error?.message?.replace(/^.*?:\s*/, ""), "The file could not be attached.") };
   // The database decides, under the row lock: the row must still be the one this screen showed. The same attach repeated succeeds without a change.
   const saved = await client.rpc("crm_file_request_save", { p_request_id: req.id, p_expected_revision: p.data.expectedRevision, p_state: "received", p_next_action: null, p_file_id: fileId });
-  if (saved.error) { revalidatePath(`/sales/opportunities/${p.data.opportunityId}`); return { ok: false, message: saved.error.message.replace(/^\d{5}:\s*/, "") }; }
+  if (saved.error) { revalidatePath(`/sales/opportunities/${p.data.opportunityId}`); return { ok: false, message: plainMessage(saved.error.message.replace(/^\d{5}:\s*/, "")) }; }
   revalidatePath(`/sales/opportunities/${p.data.opportunityId}`);
   return { ok: true, message: `${item.name} is attached.` };
 }
@@ -444,7 +445,7 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
   // 3. CLAIM the stable identity (workspace, task, language, file, revision) with that fingerprint BEFORE any side effect: a simultaneous request is told it is busy; a retry after a lost
   //    answer finds the finished version; a retry whose bytes differ is refused. Nothing is stored by anyone who does not hold the claim.
   const claim = await client.rpc("proj_pilot_submission_claim", { p_task: p.data.taskId, p_client_key: clientKey, p_workspace: ws.id, p_sha256: sha, p_item: item.id, p_version: p.data.versionId, p_language: p.data.language });
-  if (claim.error) return { ok: false, message: claim.error.message.replace(/^.*?:\s*/, "") || "The submission was refused.", state: "unavailable" };
+  if (claim.error) return { ok: false, message: plainMessage(claim.error.message.replace(/^.*?:\s*/, ""), "The submission was refused."), state: "unavailable" };
   const cs = (claim.data ?? {}) as { state?: string; version_id?: string };
   if (cs.state === "mismatch") return { ok: false, message: "This file changed. Select the latest version.", state: "unavailable" };
   if (cs.state === "busy") return { ok: false, message: "This file is already being submitted. Wait a moment, then check the list.", state: "retry" };
@@ -470,7 +471,7 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
     if (!committed.id) {
       await discardStored(client, stored.fileId);                                               // no unrelated visible file and no orphaned object after a refused submit
       await client.rpc("proj_pilot_submission_release", { p_task: p.data.taskId, p_client_key: clientKey });
-      return { ok: false, message: error ? error.message.replace(/^.*?:\s*/, "") || "The submission was refused." : "The submission was not recorded.", state: "unavailable" };
+      return { ok: false, message: error ? plainMessage(error.message.replace(/^.*?:\s*/, ""), "The submission was refused.") : "The submission was not recorded.", state: "unavailable" };
     }
     made = { id: committed.id, version_no: committed.version_no };
   } else return { ok: false, message: "The submission could not be started. Try again.", state: "retry" };
@@ -517,7 +518,7 @@ async function storeProjectBytes(client: SupabaseClient, projectId: string, rawN
   if (msRefusal) return { error: msRefusal };
   const { data, error } = await client.rpc("proj_create_upload_intent", { p_project_id: projectId, p_original_name: rawName, p_mime_type: mime, p_size_bytes: bytes.length, p_safe_name: sanitizeCrmFileName(rawName), p_purpose: "document", p_label: `Submitted export: ${rawName}`, p_restricted: false });
   const intent = (data as { intent_id: string }[] | null)?.[0];
-  if (error || !intent) return { error: error?.message ?? "The submission could not be started." };
+  if (error || !intent) return { error: plainMessage(error?.message, "The submission could not be started.") };
   const { data: rows } = await client.rpc("proj_get_upload_intent", { p_intent_id: intent.intent_id });
   const row = (rows as { id: string; final_path: string }[] | null)?.[0];
   const adm = admin();
@@ -532,7 +533,7 @@ async function storeProjectBytes(client: SupabaseClient, projectId: string, rawN
     const committed = await adm.from("proj_files").select("id").eq("storage_path", row.final_path).is("deleted_at", null).maybeSingle();
     if (committed.data?.id) return { fileId: String(committed.data.id) };
     if (committed.error) return { error: "The submission may have been stored. Nothing was deleted; try again." };
-    await adm.storage.from(BUCKET).remove([row.final_path]); return { error: reg.error?.message ?? "The file could not be registered." };
+    await adm.storage.from(BUCKET).remove([row.final_path]); return { error: plainMessage(reg.error?.message, "The file could not be registered.") };
   }
   return { fileId: String(reg.data) };
 }
@@ -762,7 +763,7 @@ export async function registerTaskFileUpload(input: { projectId: string; taskId:
     if (other === "unknown") return { ok: false, state: "retry", code: "retry", message: "Whether this file was already recorded could not be checked. Nothing was recorded. Try again." };
     if (other === "yes") return { ok: false, state: "refused", code: "recorded_by_other", message: "This file was already recorded by someone else, so it was not recorded for you." };
     const rec = await adm.rpc("proj_cloud_file_record", { p_actor: me, p_workspace: ws.id, p_item: it.id, p_revision: it.versionId, p_etag: it.etag, p_name: it.name, p_size: it.size, p_mime: null, p_origin: "uploaded", p_label: null, p_ctag: it.contentTag });
-    if (rec.error || !rec.data) return { ok: false, state: "refused", code: "refused", message: (rec.error?.message ?? "The file could not be recorded.").replace(/^.*?:\s*/, "") };
+    if (rec.error || !rec.data) return { ok: false, state: "refused", code: "refused", message: plainMessage(rec.error?.message?.replace(/^.*?:\s*/, ""), "The file could not be recorded.") };
     await closeTransfer(client, { scopeKind: "project", scopeId: p.data.projectId, workspaceId: ws.id }, "task_file", transferKey(me, `task:${p.data.projectId}:${p.data.taskId}:${p.data.language}`, p.data.fileName, p.data.sizeBytes, att.startedAtMs), "finish");   // the transfer is closed only when the file is recorded
     revalidatePath(`/projects/${p.data.projectId}`);
     return { ok: true, state: "recorded", message: "The file is in the task's working folder.", fileId: String(rec.data), item: { id: it.id, name: it.name, sizeBytes: it.size, versionId: it.versionId! } };
@@ -791,7 +792,7 @@ export async function recordTaskFileSelection(input: { projectId: string; taskId
     if (it.size < 1) return { ok: false, state: "refused", code: "refused", message: "This file is empty, so it was not recorded." };
     const { data: auth } = await client.auth.getUser();
     const rec = await adm.rpc("proj_cloud_file_record", { p_actor: auth.user?.id ?? "", p_workspace: ws.id, p_item: it.id, p_revision: it.versionId, p_etag: it.etag, p_name: it.name, p_size: it.size, p_mime: null, p_origin: "selected", p_label: null, p_ctag: it.contentTag });
-    if (rec.error || !rec.data) return { ok: false, state: "refused", code: "refused", message: (rec.error?.message ?? "The file could not be recorded.").replace(/^.*?:\s*/, "") };
+    if (rec.error || !rec.data) return { ok: false, state: "refused", code: "refused", message: plainMessage(rec.error?.message?.replace(/^.*?:\s*/, ""), "The file could not be recorded.") };
     const am = /^(\d{10,16})\./.exec(p.data.attempt ?? "");
     if (am) await closeTransfer(client, { scopeKind: "project", scopeId: p.data.projectId, workspaceId: ws.id }, "task_file", transferKey(auth.user?.id ?? "", `task:${p.data.projectId}:${p.data.taskId}:${p.data.language}`, it.name, it.size, Number(am[1])), "finish");
     revalidatePath(`/projects/${p.data.projectId}`);
@@ -888,7 +889,7 @@ async function projectRuntime(client: SupabaseClient, projectId: string): Promis
     const ws = await rt.deps.store.getWorkspace("project", projectId);
     if (!ws) return { stop: { ok: false, state: "refused", message: "There is no working folder for this project." } };
     return { rt, scope, ws };
-  } catch (e) { return { stop: { ok: false, state: "retry", message: e instanceof IncompatibleScope || e instanceof PermissionUnreadable ? e.message : "Microsoft availability could not be checked. Nothing was changed. Try again." } }; }
+  } catch (e) { return { stop: { ok: false, state: "retry", message: e instanceof IncompatibleScope || e instanceof PermissionUnreadable ? plainMessage(e.message) : "Microsoft availability could not be checked. Nothing was changed. Try again." } }; }
 }
 
 /**

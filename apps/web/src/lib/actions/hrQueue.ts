@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
+import { plainMessage } from "@/lib/messages/plain";
 
 export interface QueueActionResult { error: string | null }
 
@@ -33,5 +34,5 @@ export async function acknowledgeQueueItem(input: z.input<typeof schema>): Promi
   revalidatePath("/alerts");
   revalidatePath("/");
   if (employeeId) revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }

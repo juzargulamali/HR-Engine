@@ -58,10 +58,9 @@ export function useWritesHeld(): boolean {
 
 /** Words for a save that threw because the connection failed, worded from the CURRENT state: not sent (certain), unknown (held), or checked against the server. */
 export function interruptedSaveMessage(what: string): string {
-  const cap = `${what.charAt(0).toUpperCase()}${what.slice(1)}`;
-  if (state.held) return `The connection dropped while saving. ${cap} may or may not have been recorded. Do not repeat it yet: saving stays off until this page has been re-read from the server.`;
+  if (state.held) return `We couldn’t confirm ${what}. Don’t repeat it yet: saving stays off until this page has been re-read from the server.`;
   if (state.reconciled) return `This page has been re-read from the server and now shows what is recorded. Check it before trying again; ${what} may already be there.`;
-  if (state.lastCertain) return `You are offline, so nothing was sent and ${what} was not saved. Reconnect, then try again.`;
+  if (state.lastCertain) return `You’re offline, so ${what} wasn’t sent. Reconnect, then try again.`;
   return "";
 }
 

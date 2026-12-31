@@ -114,7 +114,7 @@ describe("applyPolandTerminationLeaveTrueUp", () => {
 
     const warning = await applyPolandTerminationLeaveTrueUp(supabase as never, EMPLOYEE_ID, "2023-01-01", "2023-06-30");
 
-    expect(warning).toMatch(/connection reset/);
+    expect(warning).not.toMatch(/connection reset/);
   });
 
   it("returns no warning and posts nothing extra when the cron already granted exactly the right prorated amount", async () => {
@@ -137,7 +137,7 @@ describe("applyPolandTerminationLeaveTrueUp", () => {
     const warning = await applyPolandTerminationLeaveTrueUp(supabase as never, EMPLOYEE_ID, "2023-01-01", "2023-06-30");
 
     expect(warning).toMatch(/employment contract history couldn't be read/);
-    expect(warning).toMatch(/connection reset/);
+    expect(warning).not.toMatch(/connection reset/);
     expect(rpc).not.toHaveBeenCalled();
   });
 
@@ -148,7 +148,7 @@ describe("applyPolandTerminationLeaveTrueUp", () => {
     const warning = await applyPolandTerminationLeaveTrueUp(supabase as never, EMPLOYEE_ID, "2023-01-01", "2023-06-30");
 
     expect(warning).toMatch(/Annual Leave ledger history couldn't be read/);
-    expect(warning).toMatch(/statement timeout/);
+    expect(warning).not.toMatch(/statement timeout/);
     expect(rpc).not.toHaveBeenCalled();
   });
 });
@@ -158,7 +158,7 @@ describe("checkPolandTerminationSettlementReadiness — the actual gate Final Se
     const supabase = createFakeSupabase([{ data: null, error: { message: "connection reset" } }], vi.fn());
     const result = await checkPolandTerminationSettlementReadiness(supabase as never, EMPLOYEE_ID, "2026-06-30");
     expect(result.ready).toBe(false);
-    expect(result.reason).toMatch(/connection reset/);
+    expect(result.reason).not.toMatch(/connection reset/);
   });
 
   it("blocks when no reconciliation marker exists yet — the true-up has never completed for this employee", async () => {

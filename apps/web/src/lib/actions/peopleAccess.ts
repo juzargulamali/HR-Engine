@@ -11,6 +11,7 @@ import { friendlyInventoryError } from "@/lib/inventory/action-utils";
 import { friendlyProjectError } from "@/lib/projects/errors";
 import { GRANT_TABLE } from "@/lib/people-access/data";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 /**
  * People & Access server actions. Each is a thin wrapper over the database function the old module screens already called
@@ -158,9 +159,9 @@ export async function updateJobDetails(_prev: ActionState, fd: FormData): Promis
   // The database refuses a department of another company, or one that has been removed, whatever this action checked above.
   // (The trigger's sentence in the usual case; the composite foreign key's refusal when two changes raced.)
   // The reporting-line and own-record refusals are written for people: shown as they are (they share the department check's error code).
-  if (error && /reporting circle|own manager|own reporting manager|contains a circle|your own job title/i.test(error.message ?? "")) return { error: error.message };
-  if (error && (error.code === "23514" || /belongs to another company|has been removed|employees_department_company_fkey/i.test(error.message ?? ""))) return { error: "Choose a department of this employee's company." };
-  if (error) return { error: error.message };
+  if (error && /reporting circle|own manager|own reporting manager|contains a circle|your own job title/i.test((error?.message ?? ""))) return { error: plainMessage(error.message) };
+  if (error && (error.code === "23514" || /belongs to another company|has been removed|employees_department_company_fkey/i.test((error?.message ?? "")))) return { error: "Choose a department of this employee's company." };
+  if (error) return { error: plainMessage(error.message) };
   if (!updated || updated.length === 0) return { error: "The change was not saved: you are not allowed to edit this employee record." };
   revalidatePath("/people-access");
   revalidatePath(`/employees/${employee.id}`);
@@ -203,7 +204,7 @@ export async function addDepartment(_prev: ActionState & { id?: string; name?: s
 
   const { data: created, error } = await supabase.from("departments").insert({ company_id: employee.company_id, name }).select("id, name").maybeSingle();
   // The database has the last word on the name too: if someone else added the same name between the check above and this insert, its unique rule refuses the second one.
-  if (error && (error.code === "23505" || /uq_departments_company_name_active|duplicate key/i.test(error.message ?? ""))) return { error: `This company already has a department called "${name}". Someone added it a moment ago. Reload the page and choose it in the list.` };
+  if (error && (error.code === "23505" || /uq_departments_company_name_active|duplicate key/i.test((error?.message ?? "")))) return { error: `This company already has a department called "${name}". Someone added it a moment ago. Reload the page and choose it in the list.` };
   if (error || !created) return { error: "The department was not added: you are not allowed to add departments for this company." };
   revalidatePath("/people-access");
   return { error: null, id: created.id, name: created.name };

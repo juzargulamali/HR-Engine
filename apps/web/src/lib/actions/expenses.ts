@@ -9,6 +9,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
 import { expenseRpc, type ExpenseJob } from "@/lib/expenses/data";
 import { callOnce, COULD_NOT_CONFIRM, databaseAnswered } from "./uncertain-outcome";
+import { plainMessage } from "@/lib/messages/plain";
 
 async function self(supabase: Awaited<ReturnType<typeof createClient>>) {
   const { data: { user } } = await supabase.auth.getUser();
@@ -25,7 +26,7 @@ function refresh(claimId?: string | null) {
 }
 
 /** The database's refusals are written for the person. No answer at all is said as such, never as "nothing changed". */
-const refusal = (error: { message?: string; code?: string } | null) => (error && databaseAnswered(error) ? (error.message ?? "That was not saved.") : COULD_NOT_CONFIRM);
+const refusal = (error: { message?: string; code?: string } | null) => (error && databaseAnswered(error) ? (plainMessage(error?.message, "That was not saved.")) : COULD_NOT_CONFIRM);
 
 async function run<T>(fn: string, args: Record<string, unknown>) {
   const supabase = await createClient();

@@ -13,6 +13,7 @@ import { refusalOf, sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUpl
 import { isRealCalendarDate } from "@/lib/calendar-date";
 import { contractTermColumns, contractTermSchema } from "@/lib/hr/contractTerms";
 import { plainError } from "@/lib/hr/lifecycle";
+import { plainMessage } from "@/lib/messages/plain";
 
 /** createEmployee moved to employeeOnboarding.ts (company-first, retry-safe create). */
 
@@ -138,7 +139,7 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
       is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
     })
     .eq("id", d.employeeId);
-  if (error) return { error: later(error.message) };
+  if (error) return { error: later(plainMessage(error.message)) };
 
   revalidatePath(`/employees/${d.employeeId}`);
   return { error: null };
@@ -159,7 +160,7 @@ export async function acknowledgePolandTerminationLeaveExcess(employeeId: string
   const supabase = await createClient();
   const { error } = await supabase.rpc("acknowledge_poland_termination_leave_excess", { p_employee_id: employeeId });
   revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 /**
@@ -178,7 +179,7 @@ export async function confirmPolandTerminationLeaveManuallyReconciled(employeeId
   const supabase = await createClient();
   const { error } = await supabase.rpc("confirm_poland_termination_leave_manually_reconciled", { p_employee_id: employeeId });
   revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const setTerminationSettlementRateSchema = z.object({
@@ -206,7 +207,7 @@ export async function setTerminationSettlementRate(_prevState: ActionState, form
   const { error } = await supabase
     .from("termination_settlement_inputs")
     .upsert({ employee_id: d.employeeId, leave_encashment_daily_rate: d.leaveEncashmentDailyRate });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath(`/employees/${d.employeeId}`);
   return { error: null };
@@ -253,7 +254,7 @@ export async function linkEmployeeToUser(_prevState: ActionState, formData: Form
     return {
       error: error.message.includes("employees_user_id_unique")
         ? "That account is already linked to a different employee record."
-        : error.message,
+        : plainMessage(error.message),
     };
   }
 
@@ -291,7 +292,7 @@ export async function updateOwnContactInfo(_prevState: ActionState, formData: Fo
     })
     .eq("id", d.employeeId);
 
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath("/profile");
   return { error: null };
@@ -308,7 +309,7 @@ export async function softDeleteEmployee(employeeId: string): Promise<{ error: s
     .eq("id", employeeId);
   revalidatePath("/employees");
   revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 export async function restoreEmployee(employeeId: string): Promise<{ error: string | null }> {
@@ -317,7 +318,7 @@ export async function restoreEmployee(employeeId: string): Promise<{ error: stri
   revalidatePath("/employees");
   revalidatePath(`/employees/${employeeId}`);
   // Employee numbers are one shared series: a removed employee's number may have been given to someone else since. The database says so; show it as a sentence, not as a constraint name.
-  if (error) return { error: error.code === "23505" ? employeeNumberErrorMessage(error) : error.message };
+  if (error) return { error: error.code === "23505" ? employeeNumberErrorMessage(error) : plainMessage(error.message) };
   return { error: null };
 }
 
@@ -329,7 +330,7 @@ export async function restoreEmployee(employeeId: string): Promise<{ error: stri
 export async function permanentlyDeleteEmployee(employeeId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const { error } = await supabase.rpc("permanently_delete_employee", { p_employee_id: employeeId });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
   revalidatePath("/employees");
   redirect("/employees");
 }
@@ -385,7 +386,7 @@ export async function addContractVersion(_prevState: ActionState, formData: Form
     .single();
 
   if (insertError || !newVersion) {
-    return { error: insertError ? plainError(insertError, insertError.message ?? "Could not save the new contract version.") : "Could not save the new contract version." };
+    return { error: insertError ? plainError(insertError, plainMessage(insertError?.message, "Could not save the new contract version.")) : "Could not save the new contract version." };
   }
 
   if (d.currentContractId) {
@@ -411,7 +412,7 @@ export async function deleteIdentityDocument(documentId: string, employeeId: str
   const { data: doc } = await supabase.from("identity_documents").select("file_path").eq("id", documentId).maybeSingle();
   const done = await deleteRecordWithFile("identity-documents", doc?.file_path, () => supabase.storage.from("identity-documents"), async () => {
     const { data, error } = await supabase.from("identity_documents").delete().eq("id", documentId).select("id");
-    return { error: error?.message ?? null, deleted: (data?.length ?? 0) > 0 };
+    return { error: error ? plainMessage(error.message) : null, deleted: (data?.length ?? 0) > 0 };
   });
   revalidatePath(`/employees/${employeeId}`);
   return done;
@@ -427,14 +428,14 @@ export async function deleteEmployeeDocument(documentId: string, employeeId: str
   const supabase = await createClient();
   const { error } = await supabase.from("employee_documents").update({ deleted_at: new Date().toISOString() }).eq("id", documentId);
   revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 export async function restoreEmployeeDocument(documentId: string, employeeId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const { error } = await supabase.from("employee_documents").update({ deleted_at: null }).eq("id", documentId);
   revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const addInsurancePolicySchema = z.object({
@@ -546,7 +547,7 @@ export async function addInsurancePolicy(_prevState: ActionState, formData: Form
       // Without this, a failed row insert leaves the document in storage with nothing ever pointing at it.
       await discardHrUpload("insurance-documents", filePath);
     }
-    return { error: error.message };
+    return { error: plainMessage(error.message) };
   }
 
   revalidatePath(`/employees/${d.employeeId}`);
@@ -563,7 +564,7 @@ export async function deleteInsurancePolicy(policyId: string, employeeId: string
   const { data: policy } = await supabase.from("employee_insurance_policies").select("file_path").eq("id", policyId).maybeSingle();
   const done = await deleteRecordWithFile("insurance-documents", policy?.file_path, () => supabase.storage.from("insurance-documents"), async () => {
     const { data, error } = await supabase.from("employee_insurance_policies").delete().eq("id", policyId).select("id");
-    return { error: error?.message ?? null, deleted: (data?.length ?? 0) > 0 };
+    return { error: error ? plainMessage(error.message) : null, deleted: (data?.length ?? 0) > 0 };
   });
   revalidatePath(`/employees/${employeeId}`);
   return done;
@@ -601,7 +602,7 @@ export async function addLoan(_prevState: ActionState, formData: FormData): Prom
     note: d.note || null,
     created_by: user.id,
   });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath(`/employees/${d.employeeId}`);
   return { error: null };
@@ -611,5 +612,5 @@ export async function deleteLoan(loanId: string, employeeId: string): Promise<{ 
   const supabase = await createClient();
   const { error } = await supabase.from("employee_loans").delete().eq("id", loanId);
   revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }

@@ -4,11 +4,12 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { expenseRpc } from "@/lib/expenses/data";
 import { callOnce, COULD_NOT_CONFIRM, databaseAnswered } from "./uncertain-outcome";
+import { plainMessage } from "@/lib/messages/plain";
 
 async function call<T>(fn: string, args: Record<string, unknown>): Promise<{ data: T | null; error: string | null }> {
   const supabase = await createClient();
   const { data, error } = await callOnce(() => expenseRpc(supabase, fn, args));
-  return { data: (data as T) ?? null, error: error ? (databaseAnswered(error) ? (error.message ?? "That was not saved.") : COULD_NOT_CONFIRM) : null };
+  return { data: (data as T) ?? null, error: error ? (databaseAnswered(error) ? (plainMessage(error?.message, "That was not saved.")) : COULD_NOT_CONFIRM) : null };
 }
 
 const id = z.string().uuid();

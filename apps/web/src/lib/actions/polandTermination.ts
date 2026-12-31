@@ -1,6 +1,7 @@
 import { computePolandAnnualLeaveEntitlementAtTermination, explainPolandTerminationEntitlementBlock, type FteFractionPeriod } from "@enginious-hr/domain";
 import { classifyLedgerRows, type AnnualLeaveLedgerRow } from "@/lib/leaveLedger/classifyLedgerRows";
 import { createClient } from "@/lib/supabase/server";
+import { plainMessage } from "@/lib/messages/plain";
 
 /**
  * Poland-only: true up the 'annual' leave_ledger balance to the employee's
@@ -49,7 +50,8 @@ export async function applyPolandTerminationLeaveTrueUp(
     .select("start_date, fte_fraction")
     .eq("employee_id", employeeId);
   if (contractsError) {
-    return `Poland Annual Leave could not be automatically trued up for termination — the employment contract history couldn't be read (${contractsError.message}). Post the confirmed amount manually via a leave-ledger adjustment before preparing Final Settlement.`;
+    console.error("[poland-termination] contracts read failed", contractsError.message);
+    return `Poland Annual Leave could not be automatically trued up for termination — the employment contract history couldn't be read. Post the confirmed amount manually via a leave-ledger adjustment before preparing Final Settlement.`;
   }
 
   const { data: ledgerRows, error: ledgerError } = await supabase
@@ -58,7 +60,8 @@ export async function applyPolandTerminationLeaveTrueUp(
     .eq("employee_id", employeeId)
     .eq("leave_type_code", "annual");
   if (ledgerError) {
-    return `Poland Annual Leave could not be automatically trued up for termination — the existing Annual Leave ledger history couldn't be read (${ledgerError.message}). Post the confirmed amount manually via a leave-ledger adjustment before preparing Final Settlement.`;
+    console.error("[poland-termination] ledger read failed", ledgerError.message);
+    return `Poland Annual Leave could not be automatically trued up for termination — the existing Annual Leave ledger history couldn't be read. Post the confirmed amount manually via a leave-ledger adjustment before preparing Final Settlement.`;
   }
 
   const fteFractionHistory: FteFractionPeriod[] = (contracts ?? []).map((c) => ({ effectiveFrom: c.start_date, fteFraction: Number(c.fte_fraction) }));
@@ -87,9 +90,9 @@ export async function applyPolandTerminationLeaveTrueUp(
     })
     .single();
   // (20270126000500 section 8b) a rehired person: the database refuses the automatic amount and posts nothing. Its sentence is the whole instruction.
-  if (error && (error as { hint?: string }).hint === "poland_rehire_needs_review") return error.message;
+  if (error && (error as { hint?: string }).hint === "poland_rehire_needs_review") return plainMessage(error.message);
   if (error) {
-    return `Could not post the Poland Annual Leave termination adjustment automatically (${error.message}). Post it manually via a leave-ledger adjustment before preparing Final Settlement.`;
+    return `Could not post the Poland Annual Leave termination adjustment automatically. Post it manually via a leave-ledger adjustment before preparing Final Settlement.`;
   }
 
   const excess = Number(result?.excess_requiring_review ?? 0);
@@ -147,7 +150,7 @@ export async function checkPolandTerminationSettlementReadiness(
     .maybeSingle();
 
   if (error) {
-    return { ready: false, reason: `Could not verify the Poland Annual Leave termination reconciliation (${error.message}).`, excessRequiringReview: 0 };
+    return { ready: false, reason: "Could not verify the Poland Annual Leave termination reconciliation. Reload and try again.", excessRequiringReview: 0 };
   }
 
   if (!data || data.termination_date !== terminationDate) {

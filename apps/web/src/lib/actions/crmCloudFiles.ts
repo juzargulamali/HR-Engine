@@ -14,6 +14,7 @@ import { UNCONFIRMED_MESSAGE, verifyUploadedItem } from "@/lib/m365/uploadVerify
 import { suggestAlternativeName, validateMicrosoftFileName } from "@/lib/m365/fileTypes";
 import { openClearedCloudInput } from "@/lib/m365/crm-cloud-open";
 import { openWorkspaceFolder } from "./fileWorkspace";
+import { plainMessage } from "@/lib/messages/plain";
 
 // Sales (enquiry) Microsoft-managed files. SharePoint holds the bytes; the OS holds the record (crm_files kind 'cloud'), the checklist link, the clearance and the audit.
 // RULES: no file content ever passes through these actions (the browser sends bytes straight to Microsoft); nothing is copied into Supabase Storage; a temporary address is returned once
@@ -48,7 +49,7 @@ export async function getEnquiryCloudMode(opportunityId: string): Promise<Enquir
     const authority = (await rt.deps.store.authority?.("enquiry", opportunityId, null)) ?? null;
     if (!authority) return { mode: "failed", message: "You do not have access to this working folder." };
     return { mode: "reference", canAdd: authority === "provision" };
-  } catch (e) { return { mode: "failed", message: e instanceof Error && /could not be (checked|loaded)|different Microsoft/.test(e.message) ? e.message : "Microsoft availability could not be checked. Nothing was changed. Try again." }; }
+  } catch (e) { return { mode: "failed", message: e instanceof Error && /could not be (checked|loaded)|different Microsoft/.test(e.message) ? plainMessage(e.message) : "Microsoft availability could not be checked. Nothing was changed. Try again." }; }
 }
 
 async function folderFiles(rt: { deps: { port: { listChildren: (id: string, c: string | null) => Promise<{ items: CloudItem[]; nextCursor: string | null }> }; driveId: string } }, rootId: string, depth2: boolean) {
@@ -149,7 +150,7 @@ export async function registerEnquiryUpload(input: { opportunityId: string; name
   if (other.error) return { ok: false, message: "Whether this file was already recorded could not be checked. Nothing was recorded. Try again." };
   if (((other.data ?? []) as { uploaded_by: string | null }[]).some((x) => x.uploaded_by && x.uploaded_by !== me)) return { ok: false, message: "This file was already recorded by someone else, so it was not recorded for you.", code: "recorded_by_other" };
   const rec = await adm.rpc("crm_cloud_file_record", { p_actor: me || null, p_workspace: g.ws.id, p_item: item.id, p_revision: item.versionId, p_etag: item.etag, p_name: item.name, p_size: item.size, p_mime: null, p_purpose: p.data.purpose, p_origin: "uploaded", p_label: p.data.label ?? null });
-  if (rec.error || !rec.data) return { ok: false, message: clean(rec.error?.message ?? "The file could not be recorded.") };
+  if (rec.error || !rec.data) return { ok: false, message: clean(plainMessage(rec.error?.message, "The file could not be recorded.")) };
   try { await g.rt.deps.store.recordItem(g.ws.id, { driveItemId: item.id, name: item.name, etag: item.etag!, versionId: item.versionId!, size: item.size, purpose: "enquiry_file", taskId: null, language: null, state: "matched" }); } catch { /* an observation only: Check now records it again */ }
   if (p.data.itemId && p.data.attempt) { const m = /^(\d{10,16})\./.exec(p.data.attempt); if (m) await closeTransfer(client, { scopeKind: "enquiry", scopeId: p.data.opportunityId, workspaceId: g.ws.id }, "sales_file", transferKey(me, `enquiry:${p.data.opportunityId}`, p.data.name, p.data.sizeBytes!, Number(m[1])), "finish"); }
   page(p.data.opportunityId);
@@ -217,7 +218,7 @@ export async function selectEnquiryFileReference(input: { opportunityId: string;
   if (item.size < 1) return { ok: false, message: "This file is empty, so it was not recorded.", code: "refused" };
   const { data: au } = await client.auth.getUser();
   const rec = await adm.rpc("crm_cloud_file_record", { p_actor: au.user?.id ?? null, p_workspace: g.ws.id, p_item: item.id, p_revision: p.data.versionId, p_etag: item.etag, p_name: item.name, p_size: item.size, p_mime: null, p_purpose: p.data.purpose, p_origin: "selected", p_label: p.data.label?.trim() || null });
-  if (rec.error || !rec.data) return { ok: false, message: clean(rec.error?.message ?? "The file could not be recorded.") };
+  if (rec.error || !rec.data) return { ok: false, message: clean(plainMessage(rec.error?.message, "The file could not be recorded.")) };
   const pr = await client.from("crm_files").select("purpose, cloud_origin").eq("id", String(rec.data)).maybeSingle();
   if (pr.error || !pr.data) return { ok: false, message: "The file's type could not be checked. Nothing more was done. Try again." };
   const got = pr.data as { purpose: string; cloud_origin?: string | null };
@@ -258,7 +259,7 @@ export async function selectEnquiryMicrosoftFile(input: { opportunityId: string;
   const { data: au } = await client.auth.getUser();
   const purpose = req.kind === "client_brief" ? "brief" : "other";
   const rec = await adm.rpc("crm_cloud_file_record", { p_actor: au.user?.id ?? null, p_workspace: g.ws.id, p_item: item.id, p_revision: p.data.versionId, p_etag: item.etag, p_name: item.name, p_size: item.size, p_mime: null, p_purpose: purpose, p_origin: "selected", p_label: req.label });
-  if (rec.error || !rec.data) return { ok: false, message: clean(rec.error?.message ?? "The file could not be attached.") };
+  if (rec.error || !rec.data) return { ok: false, message: clean(plainMessage(rec.error?.message, "The file could not be attached.")) };
   // A file already recorded on this enquiry keeps the purpose it was recorded with (the record is idempotent per item and revision; nothing here changes it). A client-brief row must hold a brief: a file recorded as
   // "other" is not eligible for the handover to the project, so it is NOT shown as Received and its purpose is NOT silently promoted.
   if (purpose === "brief") {
@@ -269,7 +270,7 @@ export async function selectEnquiryMicrosoftFile(input: { opportunityId: string;
   const saved = await client.rpc("crm_file_request_save", { p_request_id: req.id, p_expected_revision: p.data.expectedRevision, p_state: "received", p_next_action: null, p_file_id: String(rec.data) });
   page(p.data.opportunityId);
   // The file was recorded BEFORE the row save. If the save loses (another person changed the row first), the recorded file is kept (never deleted): it stays in the enquiry's file list, just not linked to this row.
-  if (saved.error) return { ok: false, code: "row_changed", message: `${saved.error.message.replace(/^\d{5}:\s*/, "")} ${item.name} was recorded in this enquiry's file list and was not deleted, but it is not linked to this row.` };
+  if (saved.error) return { ok: false, code: "row_changed", message: `${plainMessage(saved.error.message.replace(/^\d{5}:\s*/, ""), "The row could not be linked.")} ${item.name} was recorded in this enquiry's file list and was not deleted, but it is not linked to this row.` };
   await closeSelectedTransfer(client, g, p.data.opportunityId, au.user?.id ?? "", item, p.data.upload);
   return { ok: true, message: `${item.name} is attached.`, fileId: String(rec.data) };
 }
@@ -283,7 +284,7 @@ export async function openEnquiryMicrosoftFile(fileId: string): Promise<Result<{
   if (!uuid.safeParse(fileId).success) return { ok: false, message: "Missing file." };
   const client = await db();
   const o = await client.rpc("crm_cloud_file_open", { p_file: fileId });
-  if (o.error || !o.data) return { ok: false, message: o.error ? clean(o.error.message) : "The file could not be opened." };
+  if (o.error || !o.data) return { ok: false, message: o.error ? plainMessage(clean(o.error.message), "The file could not be opened.") : "The file could not be opened." };
   const f = o.data as { opportunity_id: string; name: string; drive_ref: string; item_id: string; revision: string; purpose?: string };
   const g = await crmCloudGate(client, f.opportunity_id, "read");
   if ("stop" in g) return g.stop;
@@ -315,7 +316,7 @@ export async function openHandoverMicrosoftInput(inputId: string, asProject = fa
   if (!uuid.safeParse(inputId).success) return { url: null, error: "Missing file." };
   const client = await db();
   const { data, error } = await client.rpc("proj_handover_input_access", { p_input_id: inputId, p_as_project: asProject });
-  if (error || !data) return { url: null, error: clean(error?.message ?? "The file could not be opened.") };
+  if (error || !data) return { url: null, error: clean(plainMessage(error?.message, "The file could not be opened.")) };
   const a = data as { kind?: string; name: string | null; drive_ref: string; item_id: string; revision: string };
   if (a.kind !== "cloud") return { url: null, error: "This file is not a Microsoft file." };
   return openClearedCloudInput(client, inputId, a);

@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/projects/format";
 import type { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,7 @@ export function RecordNotices({ load }: { load: RecordNoticesLoad }) {
       <CardHeader><CardTitle>Notices and reminders</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">Only you see these. Marking them as read answers nothing.</p>
-        <ul className="space-y-2">{load.rows.map((n) => <li key={n.id} className="text-sm [overflow-wrap:anywhere]">{n.on ? <span className="text-muted-foreground">{n.on} · </span> : null}{n.text}</li>)}</ul>
+        <ul className="space-y-2">{load.rows.map((n) => <li key={n.id} className="text-sm [overflow-wrap:anywhere]">{n.on ? <span className="text-muted-foreground">{dateText(n.on)} · </span> : null}{n.text}</li>)}</ul>
         <form action={markRecordNoticesRead}>
           {load.rows.map((n) => <input key={n.id} type="hidden" name="noticeId" value={n.id} />)}
           <Button type="submit" size="sm" variant="outline" className="min-h-11 sm:min-h-9">Mark as read</Button>

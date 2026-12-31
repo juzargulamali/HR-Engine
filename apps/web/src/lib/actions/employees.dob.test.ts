@@ -326,7 +326,7 @@ describe("updateOwnContactInfo", () => {
 
   it("a database refusal is reported as is", async () => {
     updateResult = { error: { message: "permission denied" } };
-    expect((await run({ phone: "1" })).error).toBe("permission denied");
+    expect((await run({ phone: "1" })).error).toBe("You don’t have permission to do that.");
   });
 });
 

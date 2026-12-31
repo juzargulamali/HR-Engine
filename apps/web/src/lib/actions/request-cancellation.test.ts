@@ -74,7 +74,7 @@ describe("submitClaim / cancelClaim", () => {
     rpcAnswers.submit_reimbursement_claim = { data: null, error: { message: "No approver could be resolved (e.g. no manager assigned, or no one holds the required role). Contact HR Admin." } };
     expect((await submitClaim(ID)).error).toMatch(/No approver could be resolved/);
     rpcAnswers.submit_reimbursement_claim = { data: null, error: { message: "This claim is no longer a draft (status: cancelled), so it cannot be submitted again." } };
-    expect((await submitClaim(ID)).error).toMatch(/no longer a draft \(status: cancelled\)/);
+    expect((await submitClaim(ID)).error).toMatch(/^This claim is no longer a draft\. Reload/);
     rpcAnswers.submit_reimbursement_claim = { data: null, error: { code: "42P01", message: 'relation "x" does not exist' } };
     expect(await submitClaim(ID)).toEqual({ error: "The claim was not submitted. It is still a draft: check it and try again." });
     expect(writes()).toEqual([]);

@@ -29,7 +29,7 @@ const clockIn = page.getByRole("button", { name: /^Clock In$/ });
 await page.context().setOffline(true); await page.getByTestId("offline-notice").waitFor();
 await clockIn.click(); await settle(1500);
 let t = await text(page);
-ok("offline before clock-in: says nothing was sent and nothing was saved", /nothing was sent/i.test(t) && !/clocked in|you are clocked/i.test(t.replace(/not clocked in/gi, "")), t.match(/(You are offline[^\n]*|nothing was sent[^\n]*)/i)?.[0]);
+ok("offline before clock-in: says nothing was sent and nothing was saved", /wasn’t sent/i.test(t) && !/clocked in|you are clocked/i.test(t.replace(/not clocked in/gi, "")), t.match(/(You’re offline[^\n]*|wasn’t sent[^\n]*)/i)?.[0]);
 ok("offline before clock-in: nothing reached the server, no attendance change", c.posts === 0 && sessions() === base.sessions && segs() === base.segs, `posts=${c.posts} ${sessions()}`);
 await page.screenshot({ path: `${SHOTS}/interrupt-offline-before-action.png` });
 await page.context().setOffline(false); await settle(3000);
@@ -44,7 +44,7 @@ await page.route("**/attendance-clock", async (route) => {
 await clockIn.click(); await settle(3500);
 t = await text(page);
 ok("committed clock-in with a lost answer: the server really recorded it once", sessions() === "open:1", sessions());
-ok("lost answer: the page does NOT claim success and says the result is uncertain", /may or may not have been recorded|interrupted/i.test(t) && !/clock-in (was )?(saved|successful|recorded successfully)/i.test(t), t.match(/(may or may not[^\n]*)/i)?.[0]);
+ok("lost answer: the page does NOT claim success and says the result is uncertain", /couldn’t confirm|interrupted/i.test(t) && !/clock-in (was )?(saved|successful|recorded successfully)/i.test(t), t.match(/(couldn’t confirm[^\n]*)/i)?.[0]);
 ok("lost answer: the app sent exactly one request (no automatic resubmission)", c.posts === 1, `posts=${c.posts}`);
 ok("after the comparison with the server the page shows the recorded state (Clock Out, no second Clock In)", (await page.getByRole("button", { name: /^Clock Out$/ }).count()) === 1 && (await page.getByRole("button", { name: /^Clock In$/ }).count()) === 0);
 ok("a notice stays until dismissed: check what is recorded before trying again", await page.getByTestId("reconciled-notice").isVisible());
@@ -79,7 +79,7 @@ await page.context().close();
   await mgr.route("**/approvals", async (route) => { const r = route.request(); if (r.method() === "POST" && r.headers()["next-action"]) { cm.posts++; await route.fetch(); await route.abort("connectionreset"); } else await route.continue(); });
   await mgr.getByRole("button", { name: /^Approve$/ }).click(); await settle(3500); const tt = await text(mgr);
   ok("approval committed, answer lost: decided once on the server", psql(`select decision||':'||count(*) from approvals group by decision`) === "approved:1", psql(`select decision||':'||count(*) from approvals group by decision`));
-  ok("approval: no false success, says uncertain, one request only", /may or may not have been recorded|interrupted/i.test(tt) && cm.posts === 1, `posts=${cm.posts}`);
+  ok("approval: no false success, says uncertain, one request only", /couldn’t confirm|interrupted/i.test(tt) && cm.posts === 1, `posts=${cm.posts}`);
   ok("approval: after the comparison the request is no longer offered for a second decision", (await mgr.getByRole("button", { name: /^Approve$/ }).count()) === 0);
   await mgr.screenshot({ path: `${SHOTS}/interrupt-approval-lost-answer.png` }); await mgr.context().close();
 }

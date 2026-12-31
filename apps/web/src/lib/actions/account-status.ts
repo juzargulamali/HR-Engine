@@ -8,6 +8,7 @@ import { createEmailLinkClient } from "@/lib/supabase/email-link";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { parseHoldings, type AccountHoldings } from "@/lib/people-access/holdings";
+import { plainMessage } from "@/lib/messages/plain";
 
 const targetUserSchema = z.object({ userId: z.string().uuid() });
 
@@ -40,7 +41,7 @@ async function setBan(userId: string, banned: boolean): Promise<{ error: string 
   if (!error) return { error: null, rawError: null };
   return {
     error: banned ? "Couldn't block this account from signing in. Try again." : "Couldn't lift the sign-in block. Try again.",
-    rawError: error.message,
+    rawError: plainMessage(error.message),
   };
 }
 
@@ -102,7 +103,7 @@ export async function deactivateAccount(userId: string, reason: string): Promise
     // IS safe to show as-is: it's our own set_account_status() guard text
     // (e.g. "A reason is required", "last active System Administrator"),
     // never raw Admin API/Postgres internals.
-    return { error: `Account is now blocked from signing in, but recording the reason failed: ${error.message}` };
+    return { error: "Sign-in is now blocked, but the reason wasn’t saved. Record it again." };
   }
 
   revalidatePath("/people-access");
@@ -139,7 +140,7 @@ export async function reactivateAccount(userId: string, reason: string): Promise
     p_reason: parsed.data.reason,
   });
   if (activateError) {
-    return { error: activateError.message };
+    return { error: plainMessage(activateError.message) };
   }
 
   const banResult = await setBan(parsed.data.userId, false);
@@ -179,7 +180,7 @@ export async function reactivateAccount(userId: string, reason: string): Promise
   // here hide the manual-reconciliation message itself.
   console.error("reactivateAccount: compensation also failed — manual reconciliation required", {
     userId: parsed.data.userId,
-    cause: compensationError.message,
+    cause: plainMessage(compensationError.message),
   });
   try {
     await supabase.rpc("log_security_event", {
@@ -227,7 +228,7 @@ export async function adminSendPasswordReset(userId: string): Promise<{ error: s
     ...(siteUrl ? { redirectTo: `${siteUrl.replace(/\/$/, "")}/reset-password` } : {}),
   });
   if (error) {
-    return { error: error.message };
+    return { error: plainMessage(error.message) };
   }
 
   await supabase.rpc("log_security_event", { p_action: "password_reset_sent_by_admin", p_target_user_id: parsed.data.userId });
@@ -356,7 +357,7 @@ export async function recordRehireAccessReview(userId: string, note: string): Pr
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input." };
   const supabase = await createClient();
   const { error } = await supabase.rpc("record_rehire_access_review", { p_user_id: parsed.data.userId, p_note: parsed.data.reason });
-  if (error) return { error: error.code === "42501" || error.code === "22023" ? error.message : "Couldn't record the access review. Nothing was saved. Try again." };
+  if (error) return { error: error.code === "42501" || error.code === "22023" ? plainMessage(error.message) : "Couldn't record the access review. Nothing was saved. Try again." };
   revalidatePath("/people-access");
   return { error: null };
 }

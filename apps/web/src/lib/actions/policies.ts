@@ -7,6 +7,7 @@ import { canSeedPolicyDrafts, SEED_POLICY_DRAFTS_BLOCKED_REASON } from "@enginio
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 const POLICY_TYPES = [
   "leave_rules",
@@ -62,7 +63,7 @@ export async function draftPolicy(_prevState: ActionState, formData: FormData): 
     .select("id")
     .single();
 
-  if (error || !data) return { error: error?.message ?? "Could not draft the policy." };
+  if (error || !data) return { error: plainMessage(error?.message, "Could not draft the policy.") };
 
   revalidatePath("/policies");
   redirect(`/policies/${data.id}`);
@@ -79,7 +80,7 @@ export async function activatePolicy(policyVersionId: string): Promise<{ error: 
   const { error } = await supabase.from("policy_versions").update({ status: "active" }).eq("id", policyVersionId);
   revalidatePath("/policies");
   revalidatePath(`/policies/${policyVersionId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 /** policy_versions_delete only allows this while status = 'draft' — an active version is real, in-effect policy and stays forever. */
@@ -87,7 +88,7 @@ export async function deletePolicyVersion(policyVersionId: string): Promise<{ er
   const supabase = await createClient();
   const { error } = await supabase.from("policy_versions").delete().eq("id", policyVersionId);
   revalidatePath("/policies");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const addLeaveTypeSchema = z.object({
@@ -132,7 +133,7 @@ export async function addPolicyLeaveType(_prevState: ActionState, formData: Form
     approval_levels_required: d.approvalLevelsRequired,
   });
 
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath(`/policies/${d.policyVersionId}`);
   return { error: null };
@@ -157,7 +158,7 @@ export async function addHoliday(_prevState: ActionState, formData: FormData): P
     name: parsed.data.name,
   });
 
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath("/holidays");
   return { error: null };
@@ -224,7 +225,7 @@ export async function createPhase2bPolicyDrafts(): Promise<{ error: string | nul
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("seed_phase2b_policy_drafts");
   revalidatePath("/policies");
-  if (error) return { error: error.message, results: [] };
+  if (error) return { error: plainMessage(error.message), results: [] };
   const results = (data ?? []).map((r) => ({ countryCode: r.country_code, policyType: r.policy_type, versionNo: r.version_no, action: r.action }));
   return { error: null, results };
 }

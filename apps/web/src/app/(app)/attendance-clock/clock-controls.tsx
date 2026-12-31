@@ -20,11 +20,20 @@ const WORK_MODE_OPTIONS: { value: WorkMode; label: string }[] = [
   { value: "business_travel", label: "Business travel" },
 ];
 
-function locationNote(loc: LocationCapture): string | null {
-  if (loc.permissionStatus === "granted") return null;
-  if (loc.permissionStatus === "denied") return "Location permission was denied — clocking anyway, this has been flagged for HR review.";
-  if (loc.permissionStatus === "timeout") return "Location took too long to respond — clocking anyway, this has been flagged for HR review.";
-  return "Location is unavailable on this device — clocking anyway, this has been flagged for HR review.";
+function locationNote(loc: LocationCapture | undefined): string | null {
+  if (!loc || loc.permissionStatus === "granted") return null;
+  return "Your location wasn’t captured, so HR will review it.";
+}
+
+/** "9:05 am" in the employee's own country time zone. */
+function clockTime(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(new Date(iso)).replace(/\s?([AP])M$/, (_, half: string) => ` ${half.toLowerCase()}m`);
+}
+
+/** One confirmation: what happened, when if the record could be read, and the location note only when it applies. */
+function confirmed(what: string, at: string | undefined, timeZone: string, note: string | null): string {
+  const said = at ? `${what} at ${clockTime(at, timeZone)}.` : `${what}.`;
+  return note ? `${said} ${note}` : said;
 }
 
 /**
@@ -40,10 +49,12 @@ export function ClockControls({
   isClockedIn,
   currentWorkMode,
   colleagues,
+  timeZone = "Asia/Dubai",
 }: {
   isClockedIn: boolean;
   currentWorkMode: string | null;
   colleagues: { id: string; name: string }[];
+  timeZone?: string;
 }) {
   const [pending, startTransition] = useTransition();
   // While a save of unknown outcome has not been compared with the server (see ConnectionStatus), the buttons stay off so nothing is sent twice.
@@ -53,7 +64,7 @@ export function ClockControls({
   const [interrupted, setInterrupted] = useState<string | null>(null);
   const interruptedText = useInterruptedText(interrupted);
   const shown = error ?? interruptedText;
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; warn: boolean } | null>(null);
   const [switching, setSwitching] = useState(false);
 
   const [workMode, setWorkMode] = useState<WorkMode>("office");
@@ -71,7 +82,7 @@ export function ClockControls({
 
   function handleClockIn() {
     if (requiresProject && (!projectName.trim() || !projectLeadEmployeeId)) {
-      setError("Site work / Installation requires a project name and a project lead.");
+      setError("Add the project name and project lead for site work.");
       return;
     }
     setError(null);
@@ -89,10 +100,8 @@ export function ClockControls({
         setError(result.error);
         if (!result.error) {
           resetForm();
-          if (location) {
-            const note = locationNote(location);
-            if (note) setNotice(note);
-          }
+          const note = locationNote(location);
+          setNotice({ text: confirmed("You clocked in", result.at, timeZone, note), warn: !!note });
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
@@ -103,7 +112,7 @@ export function ClockControls({
 
   function handleSwitch() {
     if (requiresProject && (!projectName.trim() || !projectLeadEmployeeId)) {
-      setError("Site work / Installation requires a project name and a project lead.");
+      setError("Add the project name and project lead for site work.");
       return;
     }
     setError(null);
@@ -123,8 +132,8 @@ export function ClockControls({
         setError(result.error);
         if (!result.error) {
           resetForm();
-          const note = (closingLocation && locationNote(closingLocation)) || (openingLocation && locationNote(openingLocation));
-          if (note) setNotice(note);
+          const note = locationNote(closingLocation) || locationNote(openingLocation);
+          setNotice({ text: confirmed("Work mode changed", undefined, timeZone, note), warn: !!note });
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
@@ -142,9 +151,9 @@ export function ClockControls({
         const location = currentWorkMode === "site_work" ? await captureLocation() : undefined;
         const result = await clockOut({ location });
         setError(result.error);
-        if (!result.error && location) {
+        if (!result.error) {
           const note = locationNote(location);
-          if (note) setNotice(note);
+          setNotice({ text: confirmed("You clocked out", result.at, timeZone, note), warn: !!note });
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
@@ -214,7 +223,7 @@ export function ClockControls({
           </Button>
         </div>
       )}
-      {notice ? <Alert variant="warning">{notice}</Alert> : null}
+      {notice ? <Alert variant={notice.warn ? "warning" : "success"} role="status">{notice.text}</Alert> : null}
       {shown ? <Alert variant="destructive">{shown}</Alert> : null}
     </div>
   );

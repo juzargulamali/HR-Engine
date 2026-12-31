@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { gapWaiting, parseAttendanceGaps } from "@/lib/roundA/data";
+import { plainMessage } from "@/lib/messages/plain";
 
 export type RoundAState = { error: string | null; done: string | null; stale?: boolean; conflict?: boolean };
 
@@ -14,7 +15,7 @@ const revision = z.coerce.number().int().positive();
 const refresh = () => { revalidatePath("/approvals"); revalidatePath("/leave"); revalidatePath("/payroll"); };
 // A refusal does not re-render the list: the item the person answered would leave the page together with the reason. They read it, then reload.
 const answer = (error: { message: string; hint?: string } | null, done: string): RoundAState => {
-  if (error) return { error: error.message, done: null, stale: error.hint === "notice_revision_changed" || error.hint === "gap_waiting_reviewer", conflict: error.hint === "gap_already_reported" };
+  if (error) return { error: plainMessage(error.message), done: null, stale: error.hint === "notice_revision_changed" || error.hint === "gap_waiting_reviewer", conflict: error.hint === "gap_already_reported" };
   refresh();
   return { error: null, done };
 };

@@ -6,6 +6,7 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { PERSONAL_CORRECTION_CATEGORIES } from "@/lib/hr/personal-corrections";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 export interface PersonalCorrectionState extends ActionState {
   /** A short sentence when something was saved; null otherwise. */
@@ -14,7 +15,7 @@ export interface PersonalCorrectionState extends ActionState {
 
 /** The database's sentences for a refused or invalid request are written for people (42501, 22023); anything else is not shown raw. */
 function refusal(error: { code?: string; message?: string }, fallback: string): string {
-  if (error.code === "42501" || error.code === "22023") return error.message ?? fallback;
+  if (error.code === "42501" || error.code === "22023") return plainMessage(error.message, fallback);
   if (error.code === "42883" || error.code === "PGRST202") return "Correction requests are not installed in this environment yet. Nothing was saved.";
   return fallback;
 }

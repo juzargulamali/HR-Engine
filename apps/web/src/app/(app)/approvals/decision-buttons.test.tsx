@@ -93,7 +93,7 @@ describe.each([
     action.decideApproval.mockImplementation(async () => { markWriteFailed(false); throw new TypeError("Failed to fetch"); });
     render(<DecisionButtons approvalId={STEP} />);
     await press();
-    await waitFor(() => expect(screen.getByText(/Your decision may or may not have been recorded\. Do not repeat it yet/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/couldn’t confirm your decision/)).toBeTruthy());
     expect(controls().every((b) => b.disabled)).toBe(true);
     expect(router.replace).not.toHaveBeenCalled();
     sentOnce();
@@ -106,7 +106,7 @@ describe.each([
     action.decideApproval.mockImplementation(async () => { markWriteFailed(true); throw new TypeError("Failed to fetch"); });
     render(<DecisionButtons approvalId={STEP} />);
     await press();
-    await waitFor(() => expect(screen.getByText(/nothing was sent and your decision was not saved/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/your decision wasn’t sent/)).toBeTruthy());
     expect(controls().every((b) => !b.disabled)).toBe(true);
     expect(router.replace).not.toHaveBeenCalled();
   });
@@ -115,7 +115,7 @@ describe.each([
     action.decideApproval.mockResolvedValueOnce({ error: "x", stale: "withdrawn" });
     render(<DecisionButtons approvalId={STEP} />);
     await press();
-    await waitFor(() => expect(screen.getByText(/nothing was sent/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/wasn’t sent/)).toBeTruthy());
     if (name === "Approve") await approve(); else await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm reject" })); });
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/approvals?updated=withdrawn"));
   });

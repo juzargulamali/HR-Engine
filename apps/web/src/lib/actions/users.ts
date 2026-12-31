@@ -9,6 +9,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createEmailLinkClient } from "@/lib/supabase/email-link";
 import { ALL_COMPANIES_CHOICE } from "@/lib/people-access/role-scope";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 const inviteUserSchema = z.object({
   email: z.string().email(),
@@ -54,7 +55,7 @@ export async function inviteUser(_prevState: ActionState, formData: FormData): P
     return {
       error: error.message.includes("already been registered")
         ? `${parsed.data.email} already has an account — use "Resend invite" next to their name below instead.`
-        : error.message,
+        : plainMessage(error.message),
     };
   }
 
@@ -93,7 +94,7 @@ export async function resendInvite(email: string): Promise<{ error: string | nul
     ...(siteUrl ? { redirectTo: `${siteUrl.replace(/\/$/, "")}/set-password` } : {}),
   });
   if (error) {
-    return { error: error.message };
+    return { error: plainMessage(error.message) };
   }
 
   const { data: profile } = await supabase.from("profiles").select("id").eq("email", parsed.data.email).maybeSingle();
@@ -159,7 +160,7 @@ export async function assignRole(_prevState: ActionState, formData: FormData): P
   });
 
   if (error) {
-    return { error: error.code === "23505" ? "This person already has that role for that company. Nothing was added." : error.message };
+    return { error: error.code === "23505" ? "This person already has that role for that company. Nothing was added." : plainMessage(error.message) };
   }
 
   revalidatePath("/people-access");
@@ -178,7 +179,7 @@ export async function revokeRole(roleGrantId: string): Promise<{ error: string |
   const supabase = await createClient();
   const { error } = await supabase.rpc("revoke_role_grant", { p_role_grant_id: roleGrantId });
   revalidatePath("/people-access");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 /**
@@ -310,7 +311,7 @@ export async function deleteUserAccount(userId: string): Promise<{ error: string
     return await deleteFlow(admin, userId);
   } catch (e) {
     // Nothing before the first change throws past here; a throw after it is handled inside deleteFlow. This is the last net.
-    return { error: `The deletion stopped unexpectedly (${e instanceof Error ? e.message : "unknown error"}). Reload this page to see the person's current state before trying again.` };
+    return { error: "The deletion stopped unexpectedly. Reload this page to see the person’s current state before trying again." };
   }
 }
 
@@ -387,8 +388,10 @@ async function deleteFlow(admin: AdminClient, userId: string): Promise<{ error: 
   try {
     const { error } = await admin.auth.admin.deleteUser(userId);
     failure = error ? { message: error.message } : null;
+    if (error) console.error("[users] account deletion refused", error.message);
   } catch (e) {
     failure = { message: e instanceof Error ? e.message : "the service did not answer" };
+    console.error("[users] account deletion did not answer", failure.message);
   }
   if (!failure) {
     void Promise.resolve(admin.rpc("account_unlink_forget", { p_token: token })).catch(() => undefined);   // housekeeping only
@@ -413,23 +416,23 @@ async function deleteFlow(admin: AdminClient, userId: string): Promise<{ error: 
   if (stillThere === "unknown") {
     return {
       error:
-        `The deletion did not answer (${failure.message}) and its outcome could not be confirmed. Their roles remain ended and the employee link is detached, on purpose, so nobody regains access by mistake. ` +
+        `The deletion did not answer and its outcome could not be confirmed. Their roles remain ended and the employee link is detached, on purpose, so nobody regains access by mistake. ` +
         "Reload this page: if the person is still listed, press Delete again to finish, or use Deactivate. Nothing was re-enabled.",
     };
   }
   const back = await restoreAccount(admin, userId, token, linkUnknown, mine, snap.employeeIds);
   const historical = failure.message.toLowerCase().includes("foreign key");
   if (back.unknown || back.linkUnknown || back.missingLinks > 0 || back.missingRoles > 0) {
-    return { error: partialMessage(historical ? "The login is tied to historical records and cannot be deleted, and putting things back failed" : `The account could not be deleted (${failure.message}) and putting things back failed`, back) };
+    return { error: partialMessage(historical ? "The login is tied to historical records and cannot be deleted, and putting things back failed" : "The account could not be deleted and putting things back failed", back) };
   }
   revalidatePath("/people-access");
   if (back.leftAsOthersDecided > 0) {
-    return { error: `${historical ? "This login is tied to historical records and cannot be deleted" : `The account could not be deleted (${failure.message})`}. Some of this person's employee links or roles were already different when this attempt reached them; they were left exactly as found, and only what this attempt changed was put back. Check this person's page. ${historical ? DEACTIVATE_HINT : ""}`.trim() };
+    return { error: `${historical ? "This login is tied to historical records and cannot be deleted" : "The account could not be deleted"}. Some of this person's employee links or roles were already different when this attempt reached them; they were left exactly as found, and only what this attempt changed was put back. Check this person's page. ${historical ? DEACTIVATE_HINT : ""}`.trim() };
   }
   if (historical) {
     return { error: `This login is tied to historical records (an approval or appraisal) that must stay for the audit trail, so it cannot be deleted. Nothing was changed. ${DEACTIVATE_HINT}` };
   }
-  return { error: `The account could not be deleted (${failure.message}). Nothing was changed: their roles and employee link are as they were. Try again.` };
+  return { error: `The account could not be deleted. Nothing was changed: their roles and employee link are as they were. Try again.` };
 }
 
 function partialMessage(lead: string, back: Restored): string {

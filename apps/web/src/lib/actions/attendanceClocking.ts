@@ -3,9 +3,24 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { plainMessage } from "@/lib/messages/plain";
 
 export interface AttendanceClockActionResult {
   error: string | null;
+  /** The recorded time of the clock-in or clock-out just confirmed, read back from the session. Absent when it could not be read: the screen then confirms without a time. */
+  at?: string;
+}
+
+/** Reads the time the database recorded. A failed read only drops the time from the confirmation; it never turns a saved action into a failure. */
+async function recordedTime(supabase: Awaited<ReturnType<typeof createClient>>, sessionId: unknown, column: "clock_in_at" | "clock_out_at"): Promise<string | undefined> {
+  if (typeof sessionId !== "string") return undefined;
+  try {
+    const { data } = await supabase.from("attendance_sessions").select(column).eq("id", sessionId).maybeSingle();
+    const value = (data as Record<string, unknown> | null)?.[column];
+    return typeof value === "string" ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const locationSchema = z
@@ -56,7 +71,7 @@ export async function clockIn(input: {
   const d = parsed.data;
 
   const supabase = await createClient();
-  const { error } = await supabase.rpc("clock_in", {
+  const { data, error } = await supabase.rpc("clock_in", {
     p_work_mode: d.workMode,
     p_project_name: d.projectName || null,
     p_project_lead_employee_id: d.projectLeadEmployeeId || null,
@@ -66,7 +81,8 @@ export async function clockIn(input: {
   revalidatePath("/attendance-clock");
   revalidatePath("/");
   revalidatePath("/attendance");
-  return { error: error?.message ?? null };
+  if (error) return { error: plainMessage(error.message) };
+  return { error: null, at: await recordedTime(supabase, data, "clock_in_at") };
 }
 
 const switchWorkSegmentSchema = z.object({
@@ -106,7 +122,7 @@ export async function switchWorkSegment(input: {
   revalidatePath("/attendance-clock");
   revalidatePath("/");
   revalidatePath("/attendance");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const clockOutSchema = z.object({ location: locationSchema });
@@ -126,12 +142,13 @@ export async function clockOut(input: {
   const d = parsed.data;
 
   const supabase = await createClient();
-  const { error } = await supabase.rpc("clock_out", { p_location: toLocationArg(d.location) });
+  const { data, error } = await supabase.rpc("clock_out", { p_location: toLocationArg(d.location) });
 
   revalidatePath("/attendance-clock");
   revalidatePath("/");
   revalidatePath("/attendance");
-  return { error: error?.message ?? null };
+  if (error) return { error: plainMessage(error.message) };
+  return { error: null, at: await recordedTime(supabase, data, "clock_out_at") };
 }
 
 const hrCloseSchema = z.object({
@@ -165,7 +182,7 @@ export async function hrCloseAttendanceSession(input: {
 
   revalidatePath("/attendance-clock");
   revalidatePath("/attendance");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const resolveProjectLeadSchema = z.object({
@@ -196,5 +213,5 @@ export async function resolveRecoveryCreditProjectLead(input: {
 
   revalidatePath("/approvals");
   revalidatePath("/attendance-clock");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }

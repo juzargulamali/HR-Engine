@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 async function currentEmployee(supabase: Awaited<ReturnType<typeof createClient>>) {
   const {
@@ -46,7 +47,7 @@ export async function createGoal(_prevState: ActionState, formData: FormData): P
     weight_percent: d.weightPercent ?? null,
     target_date: d.targetDate || null,
   });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath("/performance");
   return { error: null };
@@ -69,7 +70,7 @@ export async function updateGoal(_prevState: ActionState, formData: FormData): P
     .from("goals")
     .update({ status: d.status, self_rating: d.selfRating ?? null })
     .eq("id", d.goalId);
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath("/performance");
   return { error: null };
@@ -80,7 +81,7 @@ export async function deleteGoal(goalId: string): Promise<{ error: string | null
   const { error } = await supabase.from("goals").delete().eq("id", goalId);
   revalidatePath("/performance");
   revalidatePath("/performance/team");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const rateGoalSchema = z.object({
@@ -96,7 +97,7 @@ export async function rateGoal(_prevState: ActionState, formData: FormData): Pro
 
   const supabase = await createClient();
   const { error } = await supabase.from("goals").update({ manager_rating: d.managerRating }).eq("id", d.goalId);
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath("/performance/team");
   return { error: null };
@@ -121,7 +122,7 @@ export async function createPerformanceCycle(_prevState: ActionState, formData: 
   const { error } = await supabase
     .from("performance_cycles")
     .insert({ company_id: d.companyId, name: d.name, period_start: d.periodStart, period_end: d.periodEnd });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath("/performance/cycles");
   return { error: null };
@@ -131,7 +132,7 @@ export async function closePerformanceCycle(cycleId: string): Promise<{ error: s
   const supabase = await createClient();
   const { error } = await supabase.from("performance_cycles").update({ status: "closed" }).eq("id", cycleId);
   revalidatePath("/performance/cycles");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const createAppraisalSchema = z.object({
@@ -160,7 +161,7 @@ export async function createAppraisal(_prevState: ActionState, formData: FormDat
     return {
       error: error?.message.includes("permission denied")
         ? "You can only start an appraisal for your own reports."
-        : (error?.message ?? "Could not start the appraisal."),
+        : (plainMessage(error?.message, "Could not start the appraisal.")),
     };
   }
 
@@ -206,7 +207,7 @@ export async function updateAppraisal(_prevState: ActionState, formData: FormDat
       areas_for_improvement: d.areasForImprovement || null,
     })
     .eq("id", d.appraisalId);
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath(`/performance/appraisals/${d.appraisalId}`);
   return { error: null };
@@ -220,7 +221,7 @@ export async function submitAppraisal(appraisalId: string): Promise<{ error: str
     .eq("id", appraisalId);
   revalidatePath(`/performance/appraisals/${appraisalId}`);
   revalidatePath("/performance/team");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 /** appraisals_delete only allows this while status = 'draft' — a submitted/acknowledged appraisal is real history and can't be removed. */
@@ -229,7 +230,7 @@ export async function deleteAppraisal(appraisalId: string): Promise<{ error: str
   const { error } = await supabase.from("appraisals").delete().eq("id", appraisalId);
   revalidatePath("/performance");
   revalidatePath("/performance/team");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 /** appraisals_update_acknowledge + the guard_appraisal_acknowledge trigger both enforce this is the only edit an employee can make. */
@@ -241,5 +242,5 @@ export async function acknowledgeAppraisal(appraisalId: string): Promise<{ error
     .eq("id", appraisalId);
   revalidatePath(`/performance/appraisals/${appraisalId}`);
   revalidatePath("/performance");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }

@@ -226,12 +226,12 @@ describe("deleteUserAccount", () => {
   });
   it("service refusal: the exact link and roles are put back and verified", async () => {
     asAdmin(); const w = world({ deleteError: "service unavailable", userStays: true });
-    expect((await deleteUserAccount(TARGET_ID)).error).toMatch(/could not be deleted \(service unavailable\)\. Nothing was changed/);
+    expect((await deleteUserAccount(TARGET_ID)).error).toMatch(/could not be deleted\. Nothing was changed/);
     expect(links(w)).toBe(1); expect(activeRoles(w)).toBe(2);
   });
   it("a thrown error while the login still exists restores everything", async () => {
     asAdmin(); const w = world({ deleteThrows: true });
-    expect((await deleteUserAccount(TARGET_ID)).error).toMatch(/socket hang up\)\. Nothing was changed/);
+    expect((await deleteUserAccount(TARGET_ID)).error).toMatch(/could not be deleted\. Nothing was changed/);
     expect(links(w)).toBe(1); expect(activeRoles(w)).toBe(2);
   });
   it("a thrown error after the login was in fact deleted is reconciled as a success", async () => {

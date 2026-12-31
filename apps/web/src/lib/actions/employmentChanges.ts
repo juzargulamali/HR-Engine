@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { planChange } from "@/lib/hr/changes";
 import { awaitingApprovalMessage, readApproverNames } from "@/lib/hr/pay-change-approvals";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 const schema = z.object({
   employeeId: z.string().uuid(),
@@ -97,7 +98,7 @@ export async function recordEmploymentChange(_prev: EmploymentChangeState, formD
   });
   if (error) {
     // The database's own sentences for a refused or invalid change are written for people; anything else is not shown raw.
-    if (error.code === "42501" || error.code === "22023") return { error: error.message };
+    if (error.code === "42501" || error.code === "22023") return { error: plainMessage(error.message) };
     if (error.code === "42883" || error.code === "PGRST202") return { error: "Job and pay changes are not installed in this environment yet. Nothing was saved." };
     return { error: "Couldn’t save the change. Nothing was saved: the job title and pay are saved together or not at all. Try again." };
   }
@@ -130,7 +131,7 @@ export async function cancelScheduledChange(_prev: ActionState, formData: FormDa
   const supabase = await createClient();
   const { error } = await supabase.rpc("dismiss_employment_change", { p_event_id: eventId.data });
   if (error) {
-    if (error.code === "42501" || error.code === "22023") return { error: error.message };
+    if (error.code === "42501" || error.code === "22023") return { error: plainMessage(error.message) };
     if (error.code === "42883" || error.code === "PGRST202") return { error: "Cancelling a scheduled change is not installed in this environment yet. Nothing was changed." };
     return { error: "Couldn’t cancel the change. Nothing was changed. Try again." };
   }
@@ -151,7 +152,7 @@ export interface PayChangeDecisionState extends ActionState {
 
 const payChangeRefusal = (error: { code?: string; message: string }, fallback: string) => {
   // The database's own sentences for a refused or invalid decision are written for people; anything else is not shown raw.
-  if (error.code === "42501" || error.code === "22023" || error.code === "40001") return error.message;
+  if (error.code === "42501" || error.code === "22023" || error.code === "40001") return plainMessage(error.message);
   if (error.code === "42883" || error.code === "PGRST202") return "Approving pay changes is not installed in this environment yet. Nothing was changed.";
   return fallback;
 };

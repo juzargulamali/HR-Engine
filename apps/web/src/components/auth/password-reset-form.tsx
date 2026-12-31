@@ -1,5 +1,6 @@
 "use client";
 
+import { plainMessage } from "@/lib/messages/plain";
 import { useEffect, useState, type FormEvent } from "react";
 import { getPasswordIssues, PASSWORD_REQUIREMENTS_TEXT } from "@enginious-hr/domain";
 import { isUsedOrExpired, readEmailLink } from "@/lib/auth/email-link";
@@ -82,7 +83,7 @@ export function PasswordResetForm({ mode }: { mode: "invite" | "reset" }) {
     const { data: updateData, error: updateError } = await supabase.auth.updateUser({ password });
     if (updateError) {
       setPending(false);
-      setError(updateError.message);
+      setError(plainMessage(updateError.message, "Your password wasn’t changed. Try again."));
       return;
     }
 

@@ -12,7 +12,7 @@ describe("write tracker", () => {
     const off = installWriteTracker();
     await expect(window.fetch("/x", { method: "POST" })).rejects.toBe(boom);
     expect(getWriteState()).toMatchObject({ held: true, lastCertain: false });
-    expect(interruptedSaveMessage("your clock-in")).toMatch(/may or may not have been recorded/);
+    expect(interruptedSaveMessage("your clock-in")).toMatch(/couldn’t confirm your clock-in/);
     expect(interruptedSaveMessage("your clock-in")).not.toMatch(/has been saved|successfully|succeeded/i);
     markWritesReconciled(getWriteState().holdId);
     expect(getWriteState()).toMatchObject({ held: false, reconciled: true });
@@ -28,7 +28,7 @@ describe("write tracker", () => {
     await expect(window.fetch("/y")).rejects.toBeTruthy(); // a read still goes to the network layer
     expect(f).toHaveBeenCalledTimes(1);
     expect(getWriteState()).toMatchObject({ held: false, lastCertain: true });
-    expect(interruptedSaveMessage("your decision")).toMatch(/nothing was sent/);
+    expect(interruptedSaveMessage("your decision")).toMatch(/wasn’t sent/);
   });
   it("only the check for the current hold can release it; the message follows the state (held, then re-read)", async () => {
     window.fetch = vi.fn().mockRejectedValue(new TypeError("x"));

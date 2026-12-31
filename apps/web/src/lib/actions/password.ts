@@ -5,6 +5,7 @@ import { getPasswordIssues } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { createEmailLinkClient } from "@/lib/supabase/email-link";
+import { plainMessage } from "@/lib/messages/plain";
 
 export interface ForgotPasswordState {
   submitted: boolean;
@@ -118,7 +119,7 @@ export async function changePassword(
 
   const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
   if (updateError) {
-    return { success: false, error: updateError.message };
+    return { success: false, error: plainMessage(updateError.message, "Your password wasn’t changed. Try again.") };
   }
 
   // "Where supported" — signs out every OTHER session, leaving this one
