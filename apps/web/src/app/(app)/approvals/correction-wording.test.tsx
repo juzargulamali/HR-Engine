@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/actions/roundA", () => ({}));
 
 import { CorrectionNotices } from "./round-a-sections";
