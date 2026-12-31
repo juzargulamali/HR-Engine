@@ -7,7 +7,8 @@ import { usePathname } from "next/navigation";
 import { BellRing, Briefcase, Clock, LayoutDashboard, Menu, MoreHorizontal, UserRound } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/drawer";
-import { ThemeToggle } from "@/components/theme/theme-toggle";
+import { ThemeSwitch } from "@/components/theme/theme-toggle";
+import { DisplaySettings } from "@/components/display/display-settings";
 import { cn } from "@/lib/utils";
 import { CommandPalette } from "./command-palette";
 import { ClockChip } from "./clock-chip";
@@ -36,7 +37,7 @@ function Crumbs({ modules }: { modules: NavModuleData[] }) {
   const { module, page } = breadcrumbFor(pathname, modules);
   if (!module) return <p className="truncate text-sm text-muted-foreground max-[30rem]:hidden">ENGINIOUS OS</p>;
   return (
-    <p className="truncate text-sm text-muted-foreground max-[30rem]:hidden">
+    <p className="os-page-title truncate text-sm text-muted-foreground max-lg:hidden">
       <span className={page ? "" : "font-medium text-foreground"}>{module}</span>
       {page ? (
         <>
@@ -83,14 +84,16 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
         <div className="flex min-w-0 flex-none lg:flex-1">
           <CommandPalette groups={groups} />
         </div>
-        <div className="ml-auto flex items-center gap-1.5">
-          {isEmployee ? <ClockChip openSince={clockOpenSince} unknown={clockLoadFailed} serverNowIso={serverNowIso} /> : null}
+        <ThemeSwitch className="max-lg:ml-auto" />
+        <div className="flex items-center gap-2 lg:ml-0">
+          {/* On a phone the clock is the bottom bar's own tab; the header keeps room for the appearance switch. */}
+          {isEmployee ? <span className="contents max-sm:hidden"><ClockChip openSince={clockOpenSince} unknown={clockLoadFailed} serverNowIso={serverNowIso} /></span> : null}
           {showAlertsLink ? (
             <Link href="/alerts" aria-label="Alerts" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "os-top-ctl hidden h-9 w-9 in-[.os-signature]:pointer-coarse:w-[40px] px-0 lg:inline-flex")}>
               <BellRing className="h-4 w-4" aria-hidden />
             </Link>
           ) : null}
-          <ThemeToggle className="os-top-ctl in-[.os-signature]:pointer-coarse:min-h-[40px]! in-[.os-signature]:pointer-coarse:min-w-[40px]!" />
+          <DisplaySettings className="in-[.os-signature]:pointer-coarse:min-h-[40px]! in-[.os-signature]:pointer-coarse:min-w-[40px]!" />
         </div>
       </header>
 

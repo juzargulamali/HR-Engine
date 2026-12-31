@@ -37,7 +37,7 @@ function applyTheme(theme: Theme) {
  * applies the stored choice before paint so there's no dark-then-light
  * flash on load.
  */
-export function ThemeToggle({ variant = "icon", className }: { variant?: "icon" | "menu-item"; className?: string }) {
+function useThemeChoice() {
   const [theme, setTheme] = useState<Theme | null>(null);
 
   useEffect(() => {
@@ -57,8 +57,8 @@ export function ThemeToggle({ variant = "icon", className }: { variant?: "icon" 
     };
   }, []);
 
-  function toggle() {
-    const next: Theme = theme === "light" ? "dark" : "light";
+  function choose(next: Theme) {
+    if (next === theme) return;
     setTheme(next);
     // Colours ease for a moment (a class that os-signature.css styles, removed again at once); the layout never moves. With reduced motion the class is never added: the theme changes at once.
     const root = document.documentElement;
@@ -74,6 +74,33 @@ export function ThemeToggle({ variant = "icon", className }: { variant?: "icon" 
     }
     window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
   }
+
+  return { theme, choose };
+}
+
+/** The two appearances by name: Crystal is the light theme and Obsidian the dark one. Same saved choice as before. */
+export function ThemeSwitch({ className }: { className?: string }) {
+  const { theme, choose } = useThemeChoice();
+  return (
+    <div role="group" aria-label="Appearance" className={cn("os-switches os-studio inline-flex", className)}>
+      {(
+        [
+          ["light", "Crystal", "os-swatch-crystal"],
+          ["dark", "Obsidian", "os-swatch-obsidian"],
+        ] as const
+      ).map(([id, label, swatch]) => (
+        <button key={id} type="button" aria-pressed={theme === id} onClick={() => choose(id)} className="os-switch">
+          <i className={cn("os-swatch", swatch)} aria-hidden />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ThemeToggle({ variant = "icon", className }: { variant?: "icon" | "menu-item"; className?: string }) {
+  const { theme, choose } = useThemeChoice();
+  const toggle = () => choose(theme === "light" ? "dark" : "light");
 
   const isLight = theme === "light";
   const label = isLight ? "Switch to dark mode" : "Switch to light mode";

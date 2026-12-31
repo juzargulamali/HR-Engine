@@ -76,8 +76,12 @@ export function ModuleNavigation({ modules, collapsed, onNavigate }: { modules: 
 
   return (
     <nav aria-label="Modules" className="flex flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-2">
-      {modules.map((m) => {
-        if (m.comingSoon) return <ComingSoonRow key={m.id} m={m} collapsed={collapsed} />;
+      {modules.map((m, index) => {
+        // The design's two captions: the personal workspace first, then the modules.
+        const personal = (id: string) => id === "my-day" || id === "approvals";
+        const caption = collapsed ? null : index === 0 ? "Workspace" : !personal(m.id) && personal(modules[index - 1]!.id) ? "Modules" : null;
+        const heading = caption ? <p className="os-caps px-3 pb-1 pt-2">{caption}</p> : null;
+        if (m.comingSoon) return <div key={m.id}>{heading}<ComingSoonRow m={m} collapsed={collapsed} /></div>;
         const Icon = NAV_ICONS[m.iconKey];
         const isActive = active === m.id;
         const hasSub = m.sections.length > 0;
@@ -100,6 +104,7 @@ export function ModuleNavigation({ modules, collapsed, onNavigate }: { modules: 
         );
         return (
           <div key={m.id}>
+            {heading}
             <div className="flex items-center gap-0.5">
               {collapsed ? (
                 hasSub ? (
