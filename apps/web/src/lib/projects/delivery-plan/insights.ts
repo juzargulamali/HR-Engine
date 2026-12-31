@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/projects/format";
 import {
   isClosed, isFulfilled, lineProgress, SUPPLY_ROUTE_LABELS, type DeliveryPlan, type DpItem, type DpLine, type DpMilestone, type DpTask, type SupplyRoute,
 } from "./model";
@@ -78,7 +79,7 @@ export function lineAttention(item: DpItem, l: DpLine, today: string): Attention
     if (l.released_at && !l.task) push("unread", `${name}: its task could not be read`);
     if (l.task && l.task.blocked && OPEN_TASK.has(l.task.status)) push("blocker", `${name} is blocked: ${l.task.blocked_reason ?? "reason not recorded"}${l.task.unblock_action ? `. Next: ${l.task.unblock_action}` : ""}`);
     if (!l.released_at && !s.owner) push("no_owner", `${name} has no owner`);
-    if (l.task && OPEN_TASK.has(l.task.status) && s.due && d(s.due) < d(today)) push("overdue", `${name} was due ${s.due}`);
+    if (l.task && OPEN_TASK.has(l.task.status) && s.due && d(s.due) < d(today)) push("overdue", `${name} was due ${dateText(s.due)}`);
     const late = lateDependency(item, l);
     if (late) push("late_dependency", `${name}: ${late}`);
     if (l.task_pending) push("task_pending", `${name}: task update pending (${l.task_pending.reason ?? "the task could not take it"})`);
@@ -100,7 +101,7 @@ export function itemAttention(item: DpItem, today: string): Attention[] {
   if (!item.needed_by || d(item.needed_by) >= d(today)) return [];
   const p = item.lines.map(lineProgress);
   if (p.length > 0 && p.every((x) => isFulfilled(x) || isClosed(x))) return [];
-  return [{ kind: "item_overdue", rank: RANK.item_overdue, text: `${item.key} ${item.title} was due ${item.needed_by}`, itemId: item.id, itemKey: item.key, lineId: "", lineKey: item.key }];
+  return [{ kind: "item_overdue", rank: RANK.item_overdue, text: `${item.key} ${item.title} was due ${dateText(item.needed_by)}`, itemId: item.id, itemKey: item.key, lineId: "", lineKey: item.key }];
 }
 
 export function planAttention(plan: DeliveryPlan, today: string): Attention[] {

@@ -41,10 +41,10 @@ export function CalendarToolbar(p: CalendarProps) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="Calendar view" data-testid="calendar-view-switch" className="inline-flex overflow-hidden rounded-md border border-input">
+        <div role="group" aria-label="Calendar view" data-testid="calendar-view-switch" className="inline-flex overflow-hidden rounded-md border border-input max-md:flex max-md:w-full">
           {CALENDAR_VIEWS.map((v) => (
             <Link key={v} href={hrefFor(p, { view: v })} aria-current={p.params.view === v ? "true" : undefined}
-              className={cn("px-3 py-1.5 text-sm font-medium", p.params.view === v ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/60")}>
+              className={cn("px-3 py-1.5 text-sm font-medium max-md:flex max-md:min-h-11 max-md:flex-1 max-md:items-center max-md:justify-center", p.params.view === v ? "bg-accent font-semibold text-accent-foreground" : "text-muted-foreground hover:bg-secondary/60")}>
               {VIEW_LABELS[v]}
             </Link>
           ))}
@@ -68,16 +68,16 @@ export function CalendarToolbar(p: CalendarProps) {
           {p.timeZoneSelect ? (
             <label className="space-y-1 text-sm">
               <span className="block font-medium">Show times in</span>
-              <Select name="tz" defaultValue={p.params.tz} className="w-56">
+              <Select name="tz" defaultValue={p.params.tz} className="w-56 max-md:w-44">
                 {[...new Set([p.params.tz, ...COMMON_TIME_ZONES])].map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
               </Select>
             </label>
           ) : null}
           {p.kindOptions && p.kindOptions.length > 0 ? (
-            <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <legend className="mb-1 text-sm font-medium">Show only</legend>
+            <fieldset className="flex flex-wrap items-center gap-2 max-md:w-full">
+              <legend className="mb-1.5 text-sm font-medium">Show only{p.params.kinds.length > 0 ? ` (${p.kindOptions.filter((k) => p.params.kinds.includes(k.id)).length} selected)` : ""}</legend>
               {p.kindOptions.map((k) => (
-                <label key={k.id} className="flex items-center gap-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm">
+                <label key={k.id} className="flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-input px-3 text-sm in-[.os-signature]:pointer-coarse:min-h-[40px] has-[:checked]:border-accent has-[:checked]:bg-accent has-[:checked]:font-semibold has-[:checked]:text-accent-foreground">
                   <input type="checkbox" name="kind" value={k.id} defaultChecked={p.params.kinds.includes(k.id)} /> {k.label}
                 </label>
               ))}
@@ -178,7 +178,7 @@ function WeekGrid(p: CalendarProps) {
       {Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((day) => {
         const items = byDay.get(day) ?? [];
         return (
-          <li key={day} className="min-w-0 rounded-lg border border-border bg-card p-2">
+          <li key={day} className={cn("min-w-0 rounded-lg border border-border bg-card p-2", items.length === 0 && "max-md:flex max-md:items-baseline max-md:justify-between max-md:gap-3 max-md:py-1.5 max-md:[&>h3]:mb-0")}>
             <h3 className="mb-1.5 text-sm font-semibold">{WEEKDAYS[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7]} {Number(day.slice(8))}{day === p.today ? <span className="ml-1.5 text-os-ui font-normal text-muted-foreground">(today)</span> : null}</h3>
             {items.length === 0 ? <p className="text-sm text-muted-foreground">Nothing</p> : (
               <ul className="space-y-2">{items.map((e) => <li key={`${e.id}-${day}`}><EntryLine e={e} viewTz={p.params.tz} showProject={p.showProject} /></li>)}</ul>

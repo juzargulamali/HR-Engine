@@ -116,14 +116,14 @@ describe("REGRESSION: an overdue activation is under Needs attention even when n
   const late = item({ id: "late", key: "D009", title: "Late wall", needed_by: "2027-03-20", lines: [line({ key: "L1", released_at: "x", task: task({ due_date: "2027-04-20" }) })] });     // the task is not due until later
   it("the activation's own ready-by date counts, in the row, the filter, the summary and the next action alike", () => {
     const r = trackerRow(late, opts());
-    expect(r).toMatchObject({ overdue: true, needsAttention: true, attentionCount: 1, next: { kind: "attention", text: "D009 Late wall was due 2027-03-20", lineKey: "D009", tone: "red" } });
+    expect(r).toMatchObject({ overdue: true, needsAttention: true, attentionCount: 1, next: { kind: "attention", text: "D009 Late wall was due 20 Mar 2027", lineKey: "D009", tone: "red" } });
     const rows = trackerRows(plan([late, item({ id: "ok", key: "D010", needed_by: "2027-06-01", lines: [line({ key: "L2", released_at: "x", task: task() })] })]), opts());
     expect(filterTrackerRows(rows, "attention", "", null).map((x) => x.key)).toEqual(["D009"]);
     expect(trackerCounts(rows).attention).toBe(1);
     const s = planSummary(plan([late]), TODAY);
     expect(s.counts.item_overdue).toBe(1);
     expect(s.attention.map((a) => a.kind)).toEqual(["item_overdue"]);
-    expect(s.next?.text).toBe("D009 Late wall was due 2027-03-20");
+    expect(s.next?.text).toBe("D009 Late wall was due 20 Mar 2027");
     expect(planAttention(plan([late]), TODAY)).toHaveLength(1);
     expect(activationReadiness(late, TODAY).blockers).toBe(1);
   });
