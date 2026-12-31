@@ -6,7 +6,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/actions/roundA", () => ({}));
+vi.mock("@/lib/actions/roundA", () => ({ respondToCorrection: vi.fn() }));
 
 import { CorrectionNotices } from "./round-a-sections";
 import type { CorrectionNotice } from "@/lib/roundA/data";
