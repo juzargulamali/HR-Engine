@@ -28,7 +28,7 @@ Your own leave balances and requests are on the My Leave page, and a new request
 
 Your own clock in and clock out are on My Attendance Clock; your own attendance record is on My Attendance.
 
-1. Open My Attendance Clock to clock in or out.
+1. Open My Attendance Clock to clock in or out. It confirms what was recorded and the time. If it says it could not confirm, do not press again straight away: wait until the page has been re-read, then check what it shows.
 2. Open My Attendance to see your record.
 3. If either page says "Could not load", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out. The clock page says the same when you have an open session whose current work mode it cannot find; if Try again does not clear it, ask HR to check today's session.
 

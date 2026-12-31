@@ -11,7 +11,7 @@ Verified at `551f615` (2026-11-04). Route list from `apps/web/src/app/(app)/**/p
 | Path | Shows | Reach / guard |
 |---|---|---|
 | `/` | My Day (section 4) | Everyone; widgets by access (Own + RLS) | Reading, Tab and visual order are the same (correction round 1, `signature-design.md` section 11): Needs me, My work today, Attendance clock, Site assignments, Who is in today, Next dispatch, counts, Operations, Delivery week, Pipeline, Health, People & HR; from `xl` two columns by grid placement (Tab goes down the right column, then the full-width counts strip, then the left column).
-| `/approvals` | Decisions waiting on the person; empty page if none | No page gate; RLS `approvals_select` (spec 4.3.1) |
+| `/approvals` | Decisions waiting on the person; empty page if none. Views For me, My requests (`?tab=mine`), Reviewed (`?tab=reviewed`) | No page gate; RLS `approvals_select` (spec 4.3.1) |
 | `/account/security` | Own sign-in info, change password | Everyone (`auth.getUser()`) |
 | `/login`, `/set-password`, `/forgot-password`, `/reset-password` | Sign-in flow | Public (`apps/web/src/proxy.ts` PUBLIC_PATHS) |
 | `/api/cron/*`, `/api/ai/*` | Scheduled jobs | Bearer `CRON_SECRET`; sign-in proxy redirects all but `/api/cron/crm-reminders` (`proxy.ts`) |
@@ -103,7 +103,7 @@ Reference: [`modules/operations.md`](./modules/operations.md). Rows 237 to 249 a
 | Path | Shows | Menu |
 |---|---|---|
 | `/projects/work` | My Work: My tasks, Waiting for my review (`?show=review`), Blockers I can help clear (`?show=blockers`), Sent for review (`?show=waiting`), Overdue, My team | Menu |
-| `/projects`, `/projects/calendar` | Directory; cross-project calendar | Menu |
+| `/projects`, `/projects/calendar` | Directory; cross-project calendar (opens on Week) | Menu |
 | `/projects/new` | New internal project | Secondary, needs `assign_pm` |
 | `/projects/handovers` | Handovers: open ones first (oldest first), accepted and withdrawn ones paged separately (`?page=`); `?handover=<id>` opens one brief by id (My Day links here) | Menu (Manage) |
 | `/projects/scope-decisions/[scopeChangeId]` | Scope-change decision | Ctx (from My Day) |
@@ -181,6 +181,8 @@ Notes
 Whatever the page shows, the database is the enforcement (`docs/03-permission-matrix.md`, file 03 when written).
 
 ## 4. My Day structure (`app/(app)/page.tsx`, `docs/os-my-day.md`)
+
+**Order on the local Signature branch (not published; `modules/signature-design.md` section 15):** greeting with one priority (the first item of the attention list) and Wallpaper; the attention sentence with Approvals, Submit expense and Request leave; Needs me, assignments and dispatch beside the attendance clock, My work today and the week; the figures; Operations, Sales and project health beside People today; then People & HR. The items below describe what each part shows; their order there is the earlier one.
 
 1. **Greeting and the attention headline** (`components/my-day/attention-line.tsx`): one sentence, the number links to the list. The number is the **length of the single list** built by `buildAttention` in `lib/my-day/attention.ts`; the list on the page is that same list, so they cannot disagree. Birthday banner above when applicable.
 2. **Overview strip** (access-dependent): Active projects, Open enquiries, Live equipment requests.

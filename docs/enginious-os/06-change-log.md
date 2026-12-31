@@ -8,6 +8,12 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-31 (Signature upgrade and clear employee messages) | local, not published | no migration
+* The approved Studio design is carried into the app: Crystal and Obsidian, floating frame, local wallpaper, My Day order, Approvals views, profile header, payroll run steps and a Week-first calendar (`modules/signature-design.md` section 15).
+* Database and service wording no longer reaches staff screens (`lib/messages/plain.ts`); clocking confirms once with the recorded time; a lost answer says it could not be confirmed; a shift still open from an earlier day is named.
+* Also fixed on the way: the Project calendar showed raw database errors; notice dates and payroll history showed raw timestamps.
+* **Status:** local commits only; not pushed, CI not run, not deployed, no hosted database involved.
+
 ### 2026-12-31 (Round B: a stranded delegated expense can be resolved) | local, not published | rows 117 to 119 changed before any installation
 * A delegated expense waiting for confirmation, whose date a corrected last day put outside employment, offered only **Record confirmation**, which always failed, and nobody could return or withdraw it once both the payer and whoever entered it were gone. Independent Finance of the company now sees **Resolve expense** and can reject it with a reason through the ordinary audited rejection. It is offered only while every condition holds, and rechecked when pressed (EXP-34).
 * **Status:** local commit; not pushed, CI not run, applied to no hosted database.

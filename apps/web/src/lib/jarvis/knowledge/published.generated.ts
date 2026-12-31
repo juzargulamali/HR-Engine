@@ -24,8 +24,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "My Day is the home page. It shows what needs you today, according to what you have access to. Needs me is one list of what waits for you. A Project Manager sees Review equipment booking there, one line per project. An Operations Manager also sees an Operations card with the number of situations waiting for a decision, the next three installations and the most urgent issue, and a line in Needs me when Sales answers their question. If a part cannot be loaded, the page says so and never shows zero.",
     "steps": [
-      "Open the home page of Enginious OS (My Day).",
-      "Read Needs me first. Each line opens the screen where you act.",
+      "Open the home page of Enginious OS (My Day). The card under your greeting is the one thing to do first; press it to open it.",
+      "The buttons under it open Approvals, Submit expense and Request leave. Then read Needs me: each line opens the screen where you act.",
       "Operations Managers: on the Operations card, press the number under Waiting for a decision to open that list in Operations.",
       "Press an installation or the most urgent issue to open that project or record.",
       "The Task & milestone health card counts your live projects as Blocked, At risk or On track from their tasks and milestones only. Press the i beside its title for the rule."
@@ -38,6 +38,44 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       {
         "label": "Operations Overview",
         "href": "/operations"
+      }
+    ],
+    "screens": [
+      "/"
+    ]
+  },
+  {
+    "id": "appearance",
+    "area": "general",
+    "title": "Change how Enginious OS looks",
+    "keywords": [
+      "theme",
+      "dark mode",
+      "light mode",
+      "crystal",
+      "obsidian",
+      "appearance",
+      "wallpaper",
+      "background",
+      "photo",
+      "blur",
+      "tint",
+      "compact",
+      "spacing",
+      "solid background",
+      "display"
+    ],
+    "summary": "Crystal (light) and Obsidian (dark) are at the top of the page. The Display button beside them sets the background (Glass, Wallpaper or Solid) and, on a computer, the spacing. A wallpaper photo stays in the open browser tab only: it is never uploaded, and it is cleared when you reload or sign out.",
+    "steps": [
+      "Press Crystal or Obsidian at the top to switch between light and dark.",
+      "Press the Display button (the sliders icon), or Wallpaper on My Day.",
+      "To use your own photo, press Choose wallpaper and pick a JPG, PNG or WebP image under 32 MB. Blur and Theme tint keep the page readable.",
+      "Press Remove to take the photo away, or Reset display to go back to the standard look."
+    ],
+    "links": [
+      {
+        "label": "My Day",
+        "href": "/"
       }
     ],
     "screens": [
@@ -91,7 +129,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "waiting on me",
       "needs me"
     ],
-    "summary": "Decisions that are waiting for you are listed on the Approvals page. The page is empty when nothing is waiting.",
+    "summary": "Decisions that are waiting for you are listed on the Approvals page under For me. My requests shows what you sent that is still waiting, with who has it. Reviewed shows decisions you made on this page's lists; payroll and expense decisions are kept on the record itself. Review next jumps to the first waiting decision.",
     "steps": [
       "Open Approvals from the menu or from My Day.",
       "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
@@ -782,7 +820,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Your own clock in and clock out are on My Attendance Clock; your own attendance record is on My Attendance.",
     "steps": [
-      "Open My Attendance Clock to clock in or out.",
+      "Open My Attendance Clock to clock in or out. It confirms what was recorded and the time. If it says it could not confirm, do not press again straight away: wait until the page has been re-read, then check what it shows.",
       "Open My Attendance to see your record.",
       "If either page says \"Could not load\", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out. The clock page says the same when you have an open session whose current work mode it cannot find; if Try again does not clear it, ask HR to check today's session."
     ],
@@ -2994,7 +3032,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open Projects & Tasks, then Calendar.",
       "Choose My calendar or Company calendar.",
-      "Choose Month, Week or Agenda, and use the arrows or Today to move through time.",
+      "The calendar opens on the week. Choose Month, Week or Agenda, and use the arrows or Today to move through time.",
       "On My calendar, tick what to show under Show only, choose a zone under Show times in, and press Apply.",
       "Click an entry to open its project. Press Back to Calendar there to return to the same date, view and filters. A site activity reads the same in Month, Week and Agenda as on the Site schedule: Started only after the Project Manager recorded the start, Finished once it is marked done."
     ],
