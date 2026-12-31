@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { RunStepper } from "./run-stepper";
-import { FigureField, FiguresToggle, Money } from "@/components/payroll/figures";
+import { FigureField, FiguresToggle, Money, TypedText } from "@/components/payroll/figures";
 import { NetFigures } from "@/components/payroll/net-figures";
 import { reconciledBreakdown } from "@/lib/payroll/breakdown";
 import { encashmentLineText, employeeSubtotalText, runTotalText } from "./hold-totals";
@@ -225,7 +225,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                     <li key={n}>
                       {h.step === "finance" ? "Finance check" : h.step === "executive" ? "Final approval" : h.step}: {h.decision === "approved" ? (h.step === "finance" ? "checked and forwarded" : "approved") : h.decision === "rejected" ? "returned" : h.decision} by {h.person ?? "a person not recorded"}
                       {h.decided_at ? `, ${runTime(h.decided_at)}` : ""}
-                      {h.reason ? <span className="block text-muted-foreground">Reason: {h.reason}</span> : null}
+                      {h.reason ? <span className="block text-muted-foreground">Reason: <TypedText>{h.reason}</TypedText></span> : null}
                     </li>
                   ))}
                 </ul>
@@ -304,7 +304,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                     <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1.5 first:border-0 first:pt-0">
                       <div className="min-w-0">
                         <span className="capitalize">{(l as { pay_category?: string | null }).pay_category === "stipend" ? "Stipend" : COMPONENT_LABELS[l.component_code] ?? l.component_code.replace(/_/g, " ")}</span>
-                        {l.label ? <span className="ml-2 text-sm text-muted-foreground">— {l.label}</span> : null}
+                        {l.label ? <span className="ml-2 text-sm text-muted-foreground">— <TypedText>{l.label}</TypedText></span> : null}
                         {l.is_manual ? (
                           <span className="ml-2 rounded bg-secondary px-1.5 py-0.5 text-os-ui uppercase tracking-wide text-muted-foreground">
                             manual
@@ -420,7 +420,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                   {decided ? (
                     <p className="text-sm">
                       <span className="font-medium">Decision:</span>{" "}
-                      {i.decision === "pay_amount" ? <Money>{`Pay ${i.currency ?? ""} ${i.decision_amount} as salary on this run`}</Money> : "No salary line on this run"}. Reason: {i.decision_reason}
+                      {i.decision === "pay_amount" ? <Money>{`Pay ${i.currency ?? ""} ${i.decision_amount} as salary on this run`}</Money> : "No salary line on this run"}. Reason: <TypedText>{i.decision_reason}</TypedText>
                     </p>
                   ) : null}
                   {canRecordReview ? (

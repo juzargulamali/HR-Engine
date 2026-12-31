@@ -1,6 +1,6 @@
 "use client";
 
-import { Money } from "@/components/payroll/figures";
+import { FigureField, Money, ShowFiguresFirst, TypedText, useFiguresHidden } from "@/components/payroll/figures";
 
 import { momentDateText } from "@/lib/format/business-date";
 import { useState, useTransition } from "react";
@@ -20,6 +20,7 @@ const total = (n: number) => n.toLocaleString("en-GB", { minimumFractionDigits: 
  */
 export function ReleaseExceptionCard({ runId, view, sendHeld = false, timeZone = "Asia/Dubai" }: { runId: string; view: ExceptionView; sendHeld?: boolean; timeZone?: string }) {
   const router = useRouter();
+  const hidden = useFiguresHidden();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -33,6 +34,7 @@ export function ReleaseExceptionCard({ runId, view, sendHeld = false, timeZone =
 
   const request = () =>
     startTransition(async () => {
+      if (hidden) return;
       setError(null); setNotice(null);
       const r = await requestPayrollReleaseException({ runId, reason });
       if (r.error) { setError(r.error); return; }
@@ -42,7 +44,7 @@ export function ReleaseExceptionCard({ runId, view, sendHeld = false, timeZone =
     });
   const decide = (decision: "approved" | "declined") =>
     startTransition(async () => {
-      if (!e) return;
+      if (!e || hidden) return;
       setError(null); setNotice(null);
       const r = await decidePayrollReleaseException({ runId, exceptionId: e.id, decision, note: decision === "declined" ? note : undefined, basisKey: e.basisKey });
       if (r.error) { setError(r.error); return; }
@@ -78,8 +80,8 @@ export function ReleaseExceptionCard({ runId, view, sendHeld = false, timeZone =
         {e ? (
           <div className="space-y-0.5" data-testid="exception-record">
             <p><span className="font-medium">{view.newHoldAfterApproval ? "Earlier exception (kept as decided): " : "Exception "}{e.status === "requested" ? "requested" : e.status}</span>{e.requestedBy ? ` by ${e.requestedBy}` : ""}{e.requestedAt ? `, ${new Date(e.requestedAt).toLocaleString()}` : ""}</p>
-            <p className="text-muted-foreground">Reason: {e.reason}</p>
-            {e.decidedBy ? <p className="text-muted-foreground">{e.status === "declined" ? "Declined" : "Decided"} by {e.decidedBy}{e.decidedAt ? `, ${momentDateText(e.decidedAt, timeZone)}` : ""}{e.decisionNote ? `. ${e.decisionNote}` : ""}</p> : null}
+            <p className="text-muted-foreground">Reason: <TypedText>{e.reason}</TypedText></p>
+            {e.decidedBy ? <p className="text-muted-foreground">{e.status === "declined" ? "Declined" : "Decided"} by {e.decidedBy}{e.decidedAt ? `, ${momentDateText(e.decidedAt, timeZone)}` : ""}{e.decisionNote ? <>. <TypedText>{e.decisionNote}</TypedText></> : null}</p> : null}
           </div>
         ) : null}
         <p data-testid="exception-authorises">{EXCEPTION_AUTHORISES}</p>
@@ -93,29 +95,33 @@ export function ReleaseExceptionCard({ runId, view, sendHeld = false, timeZone =
 
         {view.canRequest && !done ? (
           <div className="flex flex-col gap-2" data-testid="exception-request-form">
+            <ShowFiguresFirst to="ask for this exception" />
+            <FigureField><div className="flex flex-col gap-2">
             <label className="font-medium" htmlFor="exception-reason">{view.newHoldAfterApproval ? "Reason for sending this run as approved with the new difference" : "Reason for sending this run as approved"}</label>
             <textarea id="exception-reason" className="min-h-20 w-full rounded-md border border-border bg-background px-3 py-2 text-sm" value={reason} maxLength={500} onChange={(ev) => setReason(ev.target.value)} />
+            </div></FigureField>
             <div>
-              <Button disabled={pending || reason.trim().length < 3} onClick={request}>{pending ? "Requesting…" : "Request an exception to send as approved"}</Button>
+              <Button disabled={hidden || pending || reason.trim().length < 3} onClick={request}>{pending ? "Requesting…" : "Request an exception to send as approved"}</Button>
             </div>
           </div>
         ) : null}
 
         {view.canDecide && open && e && !done ? (
           <div className="flex flex-col gap-2" data-testid="exception-decide">
+            <ShowFiguresFirst to="decide this exception" />
             <div className="flex flex-wrap gap-2">
-              <Button disabled={pending || declining} onClick={() => decide("approved")}>{pending && !declining ? "Saving…" : "Approve the exception"}</Button>
+              <Button disabled={hidden || pending || declining} onClick={() => decide("approved")}>{pending && !declining ? "Saving…" : "Approve the exception"}</Button>
               {!declining ? <Button variant="outline" disabled={pending} onClick={() => setDeclining(true)}>Decline</Button> : null}
             </div>
             {declining ? (
-              <div className="flex flex-col gap-2">
+              <FigureField><div className="flex flex-col gap-2">
                 <label className="font-medium" htmlFor="exception-decline-note">Reason for declining (Finance reads it)</label>
                 <textarea id="exception-decline-note" className="min-h-20 w-full rounded-md border border-border bg-background px-3 py-2 text-sm" value={note} maxLength={500} onChange={(ev) => setNote(ev.target.value)} />
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="destructive" disabled={pending || note.trim().length < 3} onClick={() => decide("declined")}>{pending ? "Declining…" : "Decline the exception"}</Button>
+                  <Button variant="destructive" disabled={hidden || pending || note.trim().length < 3} onClick={() => decide("declined")}>{pending ? "Declining…" : "Decline the exception"}</Button>
                   <Button variant="outline" disabled={pending} onClick={() => { setDeclining(false); setNote(""); }}>Keep it open</Button>
                 </div>
-              </div>
+              </div></FigureField>
             ) : null}
           </div>
         ) : null}

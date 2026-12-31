@@ -17,6 +17,8 @@ const sora = Sora({ subsets: ["latin"], variable: "--font-sora" });
 const inter = Inter({ subsets: ["latin", "latin-ext"], variable: "--font-inter", preload: false });
 const space = Space_Grotesk({ subsets: ["latin", "latin-ext"], variable: "--font-space", preload: false });
 
+import { FIGURES_KEY } from "@/lib/payroll/figures-key";
+
 export const metadata: Metadata = {
   title: { default: "ENGINIOUS OS", template: "%s · ENGINIOUS OS" },
   description: "ENGINIOUS OS — Enginious's internal operations platform: people, attendance, leave and Sales & CRM.",
@@ -35,6 +37,9 @@ try {
   if (window.localStorage.getItem("theme") === "light") {
     document.documentElement.setAttribute("data-theme", "light");
   }
+} catch (e) {}
+try {
+  if (window.sessionStorage.getItem("${FIGURES_KEY}") === "1") document.documentElement.setAttribute("data-figures-hidden", "");
 } catch (e) {}
 `;
 

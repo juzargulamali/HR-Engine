@@ -1,4 +1,4 @@
-import { Money } from "@/components/payroll/figures";
+import { Money, TypedText } from "@/components/payroll/figures";
 import { createClient } from "@/lib/supabase/server";
 import { momentDateText } from "@/lib/format/business-date";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -61,7 +61,7 @@ function Split({ runId, employeeId, split, sent }: { runId: string; employeeId: 
     <div className="space-y-2" data-testid="salary-split">
       <p>{(split.employments ?? 2) > 2 ? "More than two employments" : "Two employments"} in this month: one from {split.earlier_from} to {split.earlier_to}, the next from {split.new_from}{split.new_is_current === false ? ` to ${split.new_to}` : ""}. On this run: salary {money(split.basic_total)}{Number(split.allowance_total) > 0 ? <>, allowances {money(split.allowance_total)}</> : null}.</p>
       {split.recorded ? (
-        <p>Recorded by {split.recorded_by}: earlier employment {money(split.earlier_basic)}, {laterWords(split)} {money(Number(split.basic_total) - Number(split.earlier_basic))}{Number(split.allowance_total) > 0 ? <> (allowances: earlier {money(split.earlier_allowance)}, later {money(Number(split.allowance_total) - Number(split.earlier_allowance))})</> : null}. {split.note}</p>
+        <p>Recorded by {split.recorded_by}: earlier employment {money(split.earlier_basic)}, {laterWords(split)} {money(Number(split.basic_total) - Number(split.earlier_basic))}{Number(split.allowance_total) > 0 ? <> (allowances: earlier {money(split.earlier_allowance)}, later {money(Number(split.allowance_total) - Number(split.earlier_allowance))})</> : null}. <TypedText>{split.note}</TypedText></p>
       ) : (
         <p role="status">{split.outdated ? "The amounts or dates changed after the split was recorded, so record it again." : "Finance has to record how much of this belongs to each employment before anything is checked."}</p>
       )}
@@ -92,7 +92,7 @@ function Check({ runId, row: r, timeZone }: { runId: string; row: CheckableSalar
               <dd>{r.entered_by ?? "Not recorded"}</dd>
             </dl>
             {r.checked_by ? (
-              <p>Checked by {r.checked_by} on {momentDateText(r.checked_at, timeZone)} against: {r.evidence_ref}{r.proration_reason ? `. Part month: ${r.proration_reason}` : ""}</p>
+              <p>Checked by {r.checked_by} on {momentDateText(r.checked_at, timeZone)} against: <TypedText>{r.evidence_ref}{r.proration_reason ? `. Part month: ${r.proration_reason}` : ""}</TypedText></p>
             ) : (
               <>
                 {r.stale ? <p role="status">The pay record or the amounts changed after the last check, so it has to be checked again.</p> : null}

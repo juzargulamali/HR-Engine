@@ -7,6 +7,7 @@ import { deletePayrollRun, markPayrollSent, regenerateLines, replaceRejectedRun,
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
+import { ShowFiguresFirst, useFiguresHidden } from "@/components/payroll/figures";
 
 /**
  * The buttons of a payroll run that are not a decision (payroll roles, row 96 B10):
@@ -55,6 +56,7 @@ export function RunActions({
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const hidden = useFiguresHidden();
 
   // Nothing to press and nothing to say (for example a run already with its approver, or already sent): no empty card is drawn.
   const isDraft = status === "draft" && canPrepare;
@@ -67,6 +69,7 @@ export function RunActions({
   return (
     <Card className="max-w-2xl">
       <CardContent className="flex flex-col gap-3 pt-6">
+        {isDraft || canRoute ? <ShowFiguresFirst to="send this run to Finance" /> : null}
         <div className="flex flex-wrap gap-2">
           {isDraft ? (
             <>
@@ -83,7 +86,7 @@ export function RunActions({
                 {pending ? "Refreshing…" : "Re-check for new lines"}
               </Button>
               <Button
-                disabled={pending || onHold || unchecked || openReviews === null || changedSinceCheck === null || changedSinceCheck > 0}
+                disabled={hidden || pending || onHold || unchecked || openReviews === null || changedSinceCheck === null || changedSinceCheck > 0}
                 title={unchecked ? "Not checked yet: use Re-check for new lines first." : onHold ? "On hold: an approved monetary basis for leave encashment is pending." : changedSinceCheck === null ? "Whether the records changed since the last check could not be loaded." : changedSinceCheck > 0 ? "The records changed since the last check. Re-check for new lines first." : openReviews === null ? "The review cases could not be loaded." : undefined}
                 onClick={() =>
                   startTransition(async () => {
@@ -125,7 +128,7 @@ export function RunActions({
           ) : null}
           {canRoute ? (
             <Button
-              disabled={pending || onHold}
+              disabled={hidden || pending || onHold}
               title={onHold ? "On hold: an approved monetary basis for leave encashment is pending." : undefined}
               onClick={() =>
                 startTransition(async () => {
