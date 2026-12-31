@@ -3062,7 +3062,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open Projects & Tasks, then Calendar.",
       "Choose My calendar or Company calendar.",
       "The calendar opens on the week. Choose Month, Week or Agenda, and use the arrows or Today to move through time.",
-      "On My calendar, tick what to show under Show only (the chosen ones are filled in), choose a zone under Show times in, and press Apply.",
+      "On a phone, open the Filters line first. On My calendar, tick what to show under Show only (the chosen ones are filled in), choose a zone under Show times in, and press Apply.",
       "Click an entry to open its project. Press Back to Calendar there to return to the same date, view and filters. A site activity reads the same in Month, Week and Agenda as on the Site schedule: Started only after the Project Manager recorded the start, Finished once it is marked done."
     ],
     "links": [

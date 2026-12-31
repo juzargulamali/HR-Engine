@@ -1,7 +1,7 @@
 import { LinkPending } from "@/components/workspace/link-pending";
 import { InfoHint } from "@/components/ui/info-hint";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { addDays, groupByDay, monthGrid, startOfWeek, type CalendarEntry } from "@enginious-hr/domain";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -35,6 +35,12 @@ function hrefFor(p: CalendarProps, over: Partial<{ view: CalendarView; date: str
   return calendarHref(p.basePath, { ...p.keep, view: over.view ?? p.params.view, date: over.date ?? p.params.date, tz: p.params.tz === "Asia/Dubai" ? null : p.params.tz, kind: p.params.kinds });
 }
 
+/** What the closed filter line says: the chosen kinds (or everything) and, where it can be chosen, the zone. */
+function chosenWords(p: CalendarProps): string {
+  const kinds = (p.kindOptions ?? []).filter((k) => p.params.kinds.includes(k.id)).map((k) => k.label);
+  return [p.kindOptions?.length ? (kinds.length ? kinds.join(", ") : "everything") : null, p.timeZoneSelect ? p.params.tz.split("/").pop()!.replace(/_/g, " ") : null].filter(Boolean).join(" · ");
+}
+
 /** View switcher, previous / next / today as plain links, a viewing-zone selector and kind filters as plain GET forms (no JavaScript needed). */
 export function CalendarToolbar(p: CalendarProps) {
   const { prev, next } = neighbourDates(p.params.view, p.params.date);
@@ -62,7 +68,13 @@ export function CalendarToolbar(p: CalendarProps) {
         </InfoHint>
       </div>
       {p.timeZoneSelect || (p.kindOptions && p.kindOptions.length > 0) ? (
-        <form method="get" action={p.basePath} className="flex flex-wrap items-end gap-3">
+        <div>
+        {/* Phone: one line that says what is chosen and opens the choices; no script. From tablet width the choices are simply shown. */}
+        <input type="checkbox" id="calendar-filters" className="peer sr-only md:hidden" />
+        <label htmlFor="calendar-filters" className="flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-md border border-input px-3 text-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring md:hidden">
+          <span>Filters: <span className="font-semibold">{chosenWords(p)}</span></span><ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
+        </label>
+        <form method="get" action={p.basePath} className="flex flex-wrap items-end gap-3 max-md:mt-3 max-md:hidden max-md:peer-checked:flex">
           {Object.entries(p.keep ?? {}).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
           <input type="hidden" name="view" value={p.params.view} />
           <input type="hidden" name="date" value={p.params.date} />
@@ -86,6 +98,7 @@ export function CalendarToolbar(p: CalendarProps) {
           ) : null}
           <Button type="submit" variant="outline" size="sm">Apply</Button>
         </form>
+        </div>
       ) : null}
     </div>
   );
