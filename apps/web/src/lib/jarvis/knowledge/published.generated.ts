@@ -105,7 +105,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Read the steps for your device in the sheet, or open Show other devices. If your browser offers it, press Install now.",
       "No button? Edge or Chrome on Windows: Install in the address bar or browser menu. Safari on a Mac: File, then Add to Dock. iPhone or iPad: in Safari, Share, then Add to Home Screen. Chrome on Android: menu, then Install app.",
       "Open Enginious OS from the new icon. Inside the installed app the Install entry is hidden.",
-      "If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, saving stays off until the page has been re-read from the server; then look at the page before you try again. When \"Refresh when you are ready\" appears, a new version is waiting: nothing reloads by itself. Each time you come back to the app it briefly shows \"Checking your session\" and re-reads the page before showing it again; anything you were typing is kept."
+      "If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, the app first checks what was saved; wait for that, then look at the page before you try again. When \"Refresh when you are ready\" appears, a new version is waiting: nothing reloads by itself. Each time you come back to the app it briefly shows \"Checking your session\" and reloads the page's information before showing it again; anything you were typing is kept."
     ],
     "links": [
       {
@@ -820,7 +820,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Your own clock in and clock out are on My Attendance Clock; your own attendance record is on My Attendance.",
     "steps": [
-      "Open My Attendance Clock to clock in or out. It confirms what was recorded and the time. If it says it could not confirm, do not press again straight away: wait until the page has been re-read, then check what it shows.",
+      "Open My Attendance Clock to clock in or out. It confirms what was recorded and the time. If it says it is checking whether you clocked in or out, wait: it then says what was recorded. Press again only when it says to.",
       "Open My Attendance to see your record.",
       "If either page says \"Could not load\", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out. The clock page says the same when you have an open session whose current work mode it cannot find; if Try again does not clear it, ask HR to check today's session."
     ],
@@ -1489,6 +1489,35 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-payroll-figures",
+    "area": "people",
+    "title": "Reading a payroll run",
+    "keywords": [
+      "payroll figures",
+      "net total",
+      "hide figures",
+      "show figures",
+      "totals by currency",
+      "payroll list",
+      "breakdown"
+    ],
+    "summary": "Payroll shows each run's net total for each currency, as recorded on the run. Currencies are never added together. A total marked partial leaves out leave encashment recorded in days.",
+    "steps": [
+      "Open Payroll. The newest run shows its net and where it stands; press Open the run for the lines.",
+      "Press Hide figures to cover amounts while someone else can see your screen, and Show figures to bring them back. It changes only what is drawn in this browser tab, not who may see payroll. The card where you check or approve a run always shows the totals being decided."
+    ],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll",
+      "/payroll/[id]"
     ]
   },
   {
@@ -3033,7 +3062,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open Projects & Tasks, then Calendar.",
       "Choose My calendar or Company calendar.",
       "The calendar opens on the week. Choose Month, Week or Agenda, and use the arrows or Today to move through time.",
-      "On My calendar, tick what to show under Show only, choose a zone under Show times in, and press Apply.",
+      "On My calendar, tick what to show under Show only (the chosen ones are filled in), choose a zone under Show times in, and press Apply.",
       "Click an entry to open its project. Press Back to Calendar there to return to the same date, view and filters. A site activity reads the same in Month, Week and Agenda as on the Site schedule: Started only after the Project Manager recorded the start, Finished once it is marked done."
     ],
     "links": [

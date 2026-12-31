@@ -28,7 +28,7 @@ Your own leave balances and requests are on the My Leave page, and a new request
 
 Your own clock in and clock out are on My Attendance Clock; your own attendance record is on My Attendance.
 
-1. Open My Attendance Clock to clock in or out. It confirms what was recorded and the time. If it says it could not confirm, do not press again straight away: wait until the page has been re-read, then check what it shows.
+1. Open My Attendance Clock to clock in or out. It confirms what was recorded and the time. If it says it is checking whether you clocked in or out, wait: it then says what was recorded. Press again only when it says to.
 2. Open My Attendance to see your record.
 3. If either page says "Could not load", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out. The clock page says the same when you have an open session whose current work mode it cannot find; if Try again does not clear it, ask HR to check today's session.
 
@@ -314,6 +314,19 @@ Use Correct pay record on the Compensation tab's history when an entry was wrong
 3. Read the old and new values, the pay in force today before and after, and any warnings, then enter the reason (5 to 500 characters).
 4. Save. If a scheduled pay change is based on the entry, cancel it first; the page says so.
 5. If the page says an approved payroll run or a final settlement is affected, tell Finance: nothing in payroll was changed and it needs a review.
+
+## Reading a payroll run
+- id: people-payroll-figures
+- area: people
+- status: published
+- keywords: payroll figures; net total; hide figures; show figures; totals by currency; payroll list; breakdown
+- links: Payroll -> /payroll
+- screens: /payroll; /payroll/[id]
+
+Payroll shows each run's net total for each currency, as recorded on the run. Currencies are never added together. A total marked partial leaves out leave encashment recorded in days.
+
+1. Open Payroll. The newest run shows its net and where it stands; press Open the run for the lines.
+2. Press Hide figures to cover amounts while someone else can see your screen, and Show figures to bring them back. It changes only what is drawn in this browser tab, not who may see payroll. The card where you check or approve a run always shows the totals being decided.
 
 ## A payroll run says it is on hold
 - id: people-payroll-hold

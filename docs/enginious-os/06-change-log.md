@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-31 (Signature correction pass) | local, not published | no migration
+* One data set for the Approvals header, Review next and empty state; one recovery status for an unanswered save; plain employee wording with business-zone dates; My Day, profile, calendar and payroll layout; net per currency with Hide figures (`modules/signature-design.md` section 15.1).
+* **Status:** local commits only; not pushed, CI not run, not deployed, no hosted database involved.
+
 ### 2026-12-31 (Signature upgrade and clear employee messages) | local, not published | no migration
 * The approved Studio design is carried into the app: Crystal and Obsidian, floating frame, local wallpaper, My Day order, Approvals views, profile header, payroll run steps and a Week-first calendar (`modules/signature-design.md` section 15).
 * Database and service wording no longer reaches staff screens (`lib/messages/plain.ts`); clocking confirms once with the recorded time; a lost answer says it could not be confirmed; a shift still open from an earlier day is named.
