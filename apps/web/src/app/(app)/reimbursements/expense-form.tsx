@@ -109,7 +109,8 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
     if (file && keys.current.uploaded !== `${file.name}:${file.size}`) {
       let evidence = { attemptId: "" as string | null, sha256: "" };
       const problem = await uploadChosenFile(file, (declared) => prepareExpenseReceipt({ submissionId: keys.current.submissionId, ...declared }), () => { keys.current.submissionId = crypto.randomUUID(); }, (e) => { evidence = e; }, "Submit");
-      if (problem) { setError(problem); setBusy(false); return; }
+      // The file goes up before anything is saved, so what happened to the expense is known: a draft already saved, or nothing yet. An unanswered earlier save says neither.
+      if (problem) { setError(`${problem}${keys.current.claimId ? " Your saved draft is unchanged." : held ? "" : " Your expense hasn’t been saved yet."}`); setBusy(false); return; }
       receipt = { submissionId: keys.current.submissionId, name: file.name, type: file.type, size: file.size, attemptId: evidence.attemptId ?? "", sha256: evidence.sha256 };
     }
     let result;
