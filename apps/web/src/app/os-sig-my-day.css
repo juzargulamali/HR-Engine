@@ -71,4 +71,4 @@ html:not([data-theme="light"]) .os-signature .os-myday .os-day-hero { background
 }
 
 /* A long record name in the one-next-action card stops after three lines; the list below shows it in full. */
-.os-signature .os-myday .os-priority b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.os-signature .os-myday .os-priority b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }

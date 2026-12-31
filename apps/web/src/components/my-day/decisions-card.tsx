@@ -31,7 +31,8 @@ function Row({ item }: { item: ActionItem }) {
   );
 }
 
-function AttentionRow({ item }: { item: AttentionItem }) {
+/** `featured`: the same item is shown in full just above (My Day's next item), so the row keeps its place and count but not its description. */
+function AttentionRow({ item, featured = false }: { item: AttentionItem; featured?: boolean }) {
   const urgent = item.tier === 0;
   const meta = [item.what, item.context].filter(Boolean).join(" · ");
   return (
@@ -39,8 +40,8 @@ function AttentionRow({ item }: { item: AttentionItem }) {
       <Link href={item.href} className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <item.icon className={urgent ? "h-4 w-4 flex-none text-destructive" : "h-4 w-4 flex-none text-[hsl(var(--os-amber))]"} aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="block break-words font-medium">{item.title}</span>
-          <span className="block break-words text-os-ui text-muted-foreground">{meta}</span>
+          <span className={featured ? "block truncate font-medium" : "block break-words font-medium"}>{item.title}</span>
+          {featured ? <span className="block text-os-ui text-muted-foreground">Next, shown above</span> : <span className="block break-words text-os-ui text-muted-foreground">{meta}</span>}
           {item.when ? <span className={urgent ? "block break-words text-os-ui font-medium text-destructive" : "block break-words text-os-ui text-muted-foreground"}>{item.when}</span> : null}
           {item.also.length > 0 ? <span className="block break-words text-os-ui text-muted-foreground">Also: {item.also.join("; ")}</span> : null}
         </span>
@@ -70,7 +71,7 @@ function ErrorRow({ error }: { error: AttentionError }) {
  * or how long, and links to where it is handled. A part that could not be loaded is its own error row. "Also open" is information that is not an action
  * (not counted). "Waiting on others" is what the person submitted themselves, still with someone else: never counted as something for them to do.
  */
-export function DecisionsCard({ attention, other = [], waiting = [], showHeadline = true }: { attention: Attention; other?: readonly ActionItem[]; waiting?: readonly ActionItem[]; /** Off where the same sentence is already on screen just above (My Day). */ showHeadline?: boolean }) {
+export function DecisionsCard({ attention, other = [], waiting = [], showHeadline = true, featuredFirst = false }: { attention: Attention; other?: readonly ActionItem[]; waiting?: readonly ActionItem[]; /** Off where the same sentence is already on screen just above (My Day). */ showHeadline?: boolean; featuredFirst?: boolean }) {
   const { items, errors } = attention;
   const empty = items.length === 0 && errors.length === 0;
   return (
@@ -80,7 +81,7 @@ export function DecisionsCard({ attention, other = [], waiting = [], showHeadlin
         <p className="flex items-start gap-2.5 text-sm text-muted-foreground"><CheckCircle2 className="mt-0.5 h-4 w-4 flex-none text-[hsl(var(--os-green))]" aria-hidden />Anything that needs you will be listed here.</p>
       ) : (
         <div className="space-y-3">
-          {items.length > 0 ? <ol className="-mx-2 divide-y divide-border/60" aria-label="Items that need your attention">{items.map((i) => <AttentionRow key={i.key} item={i} />)}</ol> : null}
+          {items.length > 0 ? <ol className="-mx-2 divide-y divide-border/60" aria-label="Items that need your attention">{items.map((i, n) => <AttentionRow key={i.key} item={i} featured={featuredFirst && n === 0} />)}</ol> : null}
           {errors.length > 0 ? <ul className="-mx-2 divide-y divide-border/60" aria-label="Parts that could not be loaded">{errors.map((e) => <ErrorRow key={e.source} error={e} />)}</ul> : null}
         </div>
       )}

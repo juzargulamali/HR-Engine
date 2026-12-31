@@ -150,11 +150,20 @@ html[data-theme="light"] .os-logo-light { display: block; }
 /* ------------------------------------------------------------------ floating Chat and JARVIS (one place for their offsets) */
 .os-fab-chat { right: var(--os-fab-right); bottom: var(--os-fab-bottom); width: var(--os-fab); height: var(--os-fab); }
 .os-fab-jarvis { min-width: 44px; min-height: 44px; justify-content: center; }
+.os-fab-seat { display: none; }
 @media (max-width: 63.99rem) {
-  /* above the phone bottom bar, and above the JARVIS button */
-  .os-fab-chat { right: 0.75rem; bottom: calc(var(--os-bottomnav-h) + env(safe-area-inset-bottom) + 5.25rem); width: max(3rem, 44px); height: max(3rem, 44px); }
-  .os-fab-jarvis { right: 0.75rem; bottom: calc(var(--os-bottomnav-h) + env(safe-area-inset-bottom) + 2rem); }
+  /* Phone and tablet: the two buttons sit in the top bar, in seats it keeps for them, so they never cover a control further down the page. */
+  :root:has(.os-fab-chat) { --os-seat-chat: 48px; }
+  :root:has(.os-fab-jarvis) .os-fab-seat-jarvis, :root:has(.os-fab-chat) .os-fab-seat-chat { display: block; width: 40px; height: 40px; flex: none; }
+  .os-fab-chat, .os-fab-jarvis {
+    top: calc(env(safe-area-inset-top) + (var(--os-header-h) - 40px) / 2); bottom: auto; width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0;
+  }
+  .os-fab-chat { right: calc(var(--os-page-pad, 18px) + 48px); }
+  .os-fab-jarvis { right: calc(var(--os-page-pad, 18px) + 48px + var(--os-seat-chat, 0rem)); }
 }
+@media (max-width: 26.99rem) { :root:has(.os-fab-chat, .os-fab-jarvis) .os-topbar-logo { display: none; } }
+/* With both buttons there is no room beside them for the theme switch on a phone; the same choice is in the display settings. */
+@media (max-width: 26.99rem) { :root:has(.os-fab-jarvis):has(.os-fab-chat) .os-topbar .os-topbar-theme { display: none !important; } }
 .os-fab-chat { transition: transform var(--os-dur) var(--os-ease), box-shadow var(--os-dur) var(--os-ease); box-shadow: var(--os-sh-3); }
 .os-fab-chat:hover { transform: translateY(-2px); }
 .os-fab-chat:active { transform: translateY(0) scale(0.97); }

@@ -75,7 +75,7 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
         >
           <Menu className="h-5 w-5" aria-hidden />
         </button>
-        <Link href="/" aria-label="ENGINIOUS OS, My Day" className="flex flex-none items-center justify-center rounded-md max-[359px]:hidden lg:hidden in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:min-w-[40px]">
+        <Link href="/" aria-label="ENGINIOUS OS, My Day" className="os-topbar-logo flex flex-none items-center justify-center rounded-md max-[359px]:hidden lg:hidden in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:min-w-[40px]">
           <Image src="/brand/enginious-os-symbol-dark.png" alt="" width={255} height={181} priority style={{ height: 24, width: "auto" }} />
         </Link>
         <div className="min-w-0 flex-1 lg:flex-none lg:basis-52">
@@ -84,7 +84,7 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
         <div className="flex min-w-0 flex-none lg:flex-1">
           <CommandPalette groups={groups} />
         </div>
-        <ThemeSwitch className="max-lg:ml-auto" />
+        <ThemeSwitch className="os-topbar-theme max-lg:ml-auto max-[374px]:hidden!" />
         <div className="flex items-center gap-2 lg:ml-0">
           {/* On a phone the clock is the bottom bar's own tab; the header keeps room for the appearance switch. */}
           {isEmployee ? <span className="contents max-sm:hidden"><ClockChip openSince={clockOpenSince} unknown={clockLoadFailed} serverNowIso={serverNowIso} /></span> : null}
@@ -93,6 +93,9 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
               <BellRing className="h-4 w-4" aria-hidden />
             </Link>
           ) : null}
+          {/* Phone: the seats of the JARVIS and Chat buttons, so neither floats over the page. Each takes room only when its button exists (os-signature.css). */}
+          <span aria-hidden className="os-fab-seat os-fab-seat-jarvis" />
+          <span aria-hidden className="os-fab-seat os-fab-seat-chat" />
           <DisplaySettings className="in-[.os-signature]:pointer-coarse:min-h-[40px]! in-[.os-signature]:pointer-coarse:min-w-[40px]!" />
         </div>
       </header>

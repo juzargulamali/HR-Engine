@@ -399,6 +399,8 @@ export default async function DashboardPage() {
   // What is open but not an action (and so not counted in the headline): unread discussion, recent budget decisions, a handover the PM accepted.
   const alsoOpen = [...quietProjectItems, ...budgetQuietItems.filter((i) => i.count > 0), ...(salesToday.status === "ok" ? handoverNotice(salesToday.data.handover) : [])];
 
+  // With no project work the right column would hold only the clock, leaving half the screen empty beside a long list: the pipeline moves up beside it.
+  const salesBeside = hasSales && !hasProjects && !opsDay && !(showHrView && live !== null);
   return (
     <OsScope className="os-myday flex flex-col gap-[var(--os-gap)]">
       {isMyBirthdayToday ? (
@@ -445,7 +447,7 @@ export default async function DashboardPage() {
           operations, sales and people. Wide screen: the first four form two columns, in that same order (left, then right). */}
       <div className="os-day-grid">
         <div data-myday-region="now" className="flex min-w-0 flex-col gap-[var(--os-gap)]">
-          <div className="min-w-0"><DecisionsCard attention={attention} other={alsoOpen} waiting={waitingItems} showHeadline={false} /></div>
+          <div className="min-w-0"><DecisionsCard attention={attention} other={alsoOpen} waiting={waitingItems} showHeadline={false} featuredFirst /></div>
           <div className="min-w-0 empty:hidden"><SiteAssignmentsCard rows={siteAssignments} changes={siteChanges} /></div>
           {equipment !== null ? <div className="min-w-0"><NextDispatch equipment={equipment} /></div> : null}
         </div>
@@ -453,6 +455,7 @@ export default async function DashboardPage() {
           {session.employeeId ? <div className="min-w-0"><AttendanceClockCard employeeId={session.employeeId} /></div> : null}
           {hasProjects && myWork !== null ? <div className="min-w-0"><MyWorkToday work={myWork} /></div> : null}
           {hasProjects ? <div className="min-w-0"><DeliveryWeekCard week={portfolio === "error" || portfolio === null ? "error" : portfolio.delivery} /></div> : null}
+          {salesBeside ? <div className="min-w-0"><SalesPipeline result={salesToday} /></div> : null}
         </div>
       </div>
 
@@ -462,12 +465,12 @@ export default async function DashboardPage() {
         </ul>
       ) : null}
 
-      {hasLower || (showHrView && live !== null) ? (
+      {(hasLower && !salesBeside) || (showHrView && live !== null) ? (
         <div className={cn("os-day-grid", !hasLower && "os-day-grid-single")}>
           {hasLower ? (
             <div data-myday-region="operations" className="flex min-w-0 flex-col gap-[var(--os-gap)]">
               {opsDay ? <div className="min-w-0"><OperationsSummary summary={opsDay === "error" ? "error" : opsDaySummary(opsDay, today)} /></div> : null}
-              {hasSales ? <SalesPipeline result={salesToday} /> : null}
+              {hasSales && !salesBeside ? <SalesPipeline result={salesToday} /> : null}
               {hasProjects ? <ProjectHealth portfolio={portfolio ?? "error"} /> : null}
             </div>
           ) : null}
