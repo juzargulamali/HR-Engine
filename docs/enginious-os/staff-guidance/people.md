@@ -237,7 +237,7 @@ The attendance register leads with Needs review: days where a manual entry and t
 - links: Attendance register -> /attendance
 - screens: /attendance
 
-The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history. Rows you have changed but not saved are kept while you change the date, Show or name search, and the screen says when the name search is hiding some; only rows on screen are saved.
+The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history. Unsaved rows are kept while you filter; only rows on screen are saved.
 
 1. Open the manual daily entry for the date and change only the rows that need it. Rows left as they were are not saved again.
 2. If you changed an existing entry, fill in Reason for changing. A first entry needs none.
