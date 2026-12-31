@@ -63,6 +63,7 @@ await step("onboarding: create an employee with identity and job only; the profi
   EMPNO = one(`select employee_number from employees where id = '${EMP}'`);
   await page.getByTestId("setup-checklist").waitFor();
   if (one(`select count(*) from employees where employee_number = '${EMPNO}'`) !== "1") throw new Error("not exactly one employee");
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   if (!/To do/.test(await page.getByTestId("setup-status-compensation").innerText())) throw new Error("pay should still be to do");
   await noHScroll("the new profile");
   await page.screenshot({ path: `${SHOTS}/1-created-phone.png`, fullPage: true });
@@ -96,13 +97,15 @@ await step("current terms show the pay before the change", async () => {
 });
 
 let EVENT = "";
-await step("schedule a future pay change: the sentence says scheduled; it is listed as not in force yet; current pay is exactly as before", async () => {
+// A pay change on record now waits for other people before it can apply; what is cancelled here is that waiting change.
+await step("schedule a future pay change: the sentence says it needs approval; it is listed as not in force yet; current pay is exactly as before", async () => {
   await go(`/employees/${EMP}?tab=employment&change=salary`);
   await page.getByTestId("change-employment-form").waitFor();
   await page.locator("#effectiveDate").fill(plus(30)); await page.locator("#newBasicSalary").fill("7200");
-  if (!/Scheduled/i.test(await page.getByTestId("change-employment-effect").innerText())) throw new Error("the effect sentence does not say it is scheduled");
-  await page.getByRole("button", { name: /Schedule|Save|Record|Change/ }).last().click();
-  await until(() => one(`select count(*) from employee_career_events where employee_id = '${EMP}' and applied_at is null and dismissed_at is null`) === "1");
+  if (!/second authorised person approves[\s\S]*applied automatically that day/.test(await page.getByTestId("change-employment-effect").innerText())) throw new Error("the effect sentence does not say it needs approval and is applied on its date");
+  await page.locator("#note").fill("Fictional: agreed annual review");
+  await page.getByRole("button", { name: /Schedule|Save|Record|Change|Send/ }).last().click();
+  await until(() => one(`select count(*) from pay_change_approvals where employee_id = '${EMP}' and status = 'waiting'`) === "1");
   EVENT = one(`select id from employee_career_events where employee_id = '${EMP}' and applied_at is null`);
   if (paySnapshot() !== PAY_BEFORE) throw new Error(`current pay moved: ${paySnapshot()} vs ${PAY_BEFORE}`);
   await go(`/employees/${EMP}?tab=employment`);
@@ -133,7 +136,7 @@ await as("hr1");
 await step("the HR Admin cancels it in two taps: the first only asks, the second cancels", async () => {
   await go(`/employees/${EMP}?tab=employment`);
   const form = page.getByTestId(`cancel-form-${EVENT}`);
-  await form.getByRole("button", { name: /Cancel this change/ }).click();
+  await form.getByRole("button", { name: /Cancel this (held )?change/ }).click();
   if (one(`select dismissed_at is null from employee_career_events where id = '${EVENT}'`) !== "t") throw new Error("the first tap already cancelled it");
   await page.screenshot({ path: `${SHOTS}/3-asking-phone.png`, fullPage: true });
   await form.getByRole("button", { name: /Yes, cancel this change/ }).click();

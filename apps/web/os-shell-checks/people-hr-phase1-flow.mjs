@@ -88,6 +88,7 @@ await step("add an employee once (identity and job only): double click creates o
   if (!/^E\d{3,}$/.test(EMPNO)) throw new Error(`the new hire was not given a number of the shared series: ${EMPNO}`);
   if (one(`select count(*) from employees where company_id = '${AE}' and employee_number = '${EMPNO}'`) !== "1") throw new Error("a double click created more than one employee");
   await page.getByTestId("setup-checklist").waitFor();
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   for (const k of ["contract", "compensation", "documents", "account", "opening_balances"]) if (!/To do/.test(await page.getByTestId(`setup-status-${k}`).innerText())) throw new Error(`${k} should be to do`);
   await page.screenshot({ path: `${SHOTS}/profile-setup-phone.png`, fullPage: true });
   await noHScroll("the profile");
@@ -108,6 +109,7 @@ await step("Saudi Arabia and Poland employees take their company's country and c
     if (one(`select currency from compensation_details where employee_id = '${id}'`) !== cur) throw new Error(`${cc}: pay currency not ${cur}`);
     if (one(`select count(*) from employment_contracts where employee_id = '${id}'`) !== "1") throw new Error(`${cc}: contract not saved`);
     await go(`/employees/${id}`);   // the creation lands in the guided onboarding; the setup checklist is on the profile
+    await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
     if (!/Done/.test(await page.getByTestId("setup-status-contract").innerText()) || !/Done/.test(await page.getByTestId("setup-status-compensation").innerText())) throw new Error(`${cc}: the checklist does not show contract and pay done`);
   }
 });
@@ -214,6 +216,7 @@ await step("opening balances (confirm step, NEW card): a fresh UAE starter confi
 
 await step("the checklist now shows contract, compensation, documents and opening balances done and only the account to do", async () => {
   await go(`/employees/${EMP}`);
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   for (const k of ["contract", "compensation", "documents", "opening_balances"]) if (!/Done/.test(await page.getByTestId(`setup-status-${k}`).innerText())) throw new Error(`${k} is not done`);
   if (!/To do/.test(await page.getByTestId("setup-status-account").innerText())) throw new Error("account should still be to do");
   await page.screenshot({ path: `${SHOTS}/profile-setup-mostly-done-phone.png`, fullPage: true });
