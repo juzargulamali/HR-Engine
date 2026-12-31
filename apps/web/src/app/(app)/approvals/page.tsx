@@ -1156,7 +1156,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 {visibleUnresolvedRequests.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell>{unresolvedEmployeeById.get(r.employee_id) ? `${unresolvedEmployeeById.get(r.employee_id)!.first_name} ${unresolvedEmployeeById.get(r.employee_id)!.last_name}` : "—"}</TableCell>
-                    <TableCell>{r.work_date}</TableCell>
+                    <TableCell>{dateText(r.work_date)}</TableCell>
                     <TableCell>{Number(r.proposed_days)}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {r.awaiting_project_lead
