@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-31 (Signature final fixes and loading speed) | draft pull request | no migration
+* Hide figures covers every payroll amount and typed note, and nothing is recorded or approved while hidden. A lost work mode switch is confirmed only from the recorded entry. Attendance, Leave, Calendar and client-search filters update without reloading the page. Two JARVIS topics corrected (`modules/signature-design.md` section 15.2).
+* **Status:** proposed as a draft; not merged, not deployed, no hosted database involved.
+
 ### 2026-12-31 (Signature correction pass) | local, not published | no migration
 * One data set for the Approvals header, Review next and empty state; one recovery status for an unanswered save; plain employee wording with business-zone dates; My Day, profile, calendar and payroll layout; net per currency with Hide figures (`modules/signature-design.md` section 15.1).
 * **Status:** local commits only; not pushed, CI not run, not deployed, no hosted database involved.
