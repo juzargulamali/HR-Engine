@@ -29,7 +29,7 @@ export function CorrectionAnswerForm({ noticeId, revision, offline }: { noticeId
       <input type="hidden" name="noticeId" value={noticeId} />
       <input type="hidden" name="revision" value={revision} />
       <details>
-        <summary className="min-h-11 cursor-pointer text-sm text-accent">{offline ? "Record the written answer" : "Something is wrong?"}</summary>
+        <summary className="min-h-11 cursor-pointer text-sm text-accent">{offline ? "Record the written answer" : "Request a change"}</summary>
         <div className="space-y-2 pt-2">
           <Label htmlFor={`note-${noticeId}`}>What is wrong (needed to raise a concern)</Label>
           <Textarea id={`note-${noticeId}`} name="note" maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />

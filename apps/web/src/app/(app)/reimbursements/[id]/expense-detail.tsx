@@ -7,6 +7,7 @@ import { BackLink } from "@/components/workspace/list-memory";
 import { DocumentLinkButton } from "../../employees/[id]/document-link-button";
 import { ExpenseForm } from "../expense-form";
 import { ExpenseActions } from "./expense-actions";
+import { DirectPayment } from "./direct-payment";
 
 const BUDGET: Record<string, string> = { within: "within the approved budget", over: "over the approved budget", no_budget: "the project has no budget", not_approved: "the budget is not approved yet", closed: "the project account is settled", overhead: "company overhead", needs_project_rate: "needs a rate into the project's currency" };
 
@@ -99,6 +100,8 @@ export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today:
             amount: Number(x.amount), currency: x.currency, purpose: x.purpose ?? "", category: x.category, paidBy: x.paid_by, missingReceiptReason: "", hasReceipt: false }} />
         </details>
       ) : null}
+
+      {await DirectPayment({ supabase, claimId: x.claim_id, today })}
 
       {Object.entries(x.can).some(([k, v]) => v && k !== "send_again") ? (
         <Card><CardHeader><CardTitle>Your actions</CardTitle></CardHeader><CardContent>

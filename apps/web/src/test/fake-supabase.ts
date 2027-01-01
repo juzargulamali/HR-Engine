@@ -29,7 +29,7 @@ export function fakeSupabase(
 ) {
   const pick = (m: Record<string, FakeResult | (() => FakeResult)>, name: string) => () => {
     const r = m[name];
-    return r === undefined ? rows([]) : typeof r === "function" ? r() : r;
+    return r === undefined ? (name === "hr_self_clock_list" ? row({ open_shifts: [], items: [] }) : name === "leave_changes_to_act_on" ? row({ to_decide: [], for_hr: [] }) : rows([])) : typeof r === "function" ? r() : r;
   };
   return {
     from: (table: string) => chain(pick(tables, table)),

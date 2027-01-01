@@ -1,0 +1,115 @@
+import Link from "next/link";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { LoadError } from "@/components/workspace/states";
+import { leaveTypeLabel } from "@/lib/leave/type-label";
+import { dateText } from "@/lib/projects/format";
+import { localDateTime } from "@/lib/roundA/comparison";
+import { money } from "@/lib/expenses/data";
+import type { DirectClaim, Load, OwnFinishItem, Simplification } from "@/lib/approvals/simplification";
+import { ClearAsManager, ConfirmDirect, FounderCoverForm, OverdueLeaveDecision, OwnFinishApply, OwnFinishDecision, ReconcileDirect, ReleaseDirect } from "./simplification-controls";
+
+const Failed = ({ title }: { title: string }) => (
+  <Card><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent><LoadError what={title.toLowerCase()} retryHref="/approvals" note="This does not mean there is nothing waiting." /></CardContent></Card>
+);
+const dates = (from: string, to: string) => (from === to ? dateText(from) : `${dateText(from)} – ${dateText(to)}`);
+const row = "space-y-2 rounded-md border p-3 text-sm [overflow-wrap:anywhere]";
+
+function OwnFinishRow({ i }: { i: OwnFinishItem }) {
+  return (
+    <li data-actionable={i.can_decide || i.can_finish || undefined} className={row}>
+      <p><strong>{i.employee_name}</strong> · started {localDateTime(i.clock_in, i.time_zone)} · proposes finishing {localDateTime(i.clock_out, i.time_zone)}</p>
+      <p className="text-muted-foreground">{i.reason}</p>
+      {i.status === "approved_held" ? <p className="text-warning">Approved, not applied yet. {i.hold_reason}</p> : null}
+      {i.can_decide ? <OwnFinishDecision id={i.id} revision={i.revision} /> : null}
+      {i.can_finish ? <OwnFinishApply id={i.id} revision={i.revision} /> : null}
+    </li>
+  );
+}
+
+function ClaimRow({ c }: { c: DirectClaim }) {
+  return (
+    <li data-actionable className={row}>
+      <p><strong>{c.claimant_name}</strong> · {money(c.currency, c.amount)} · {c.category} · {dateText(c.expense_date)}</p>
+      {c.purpose ? <p className="text-muted-foreground">{c.purpose}</p> : null}
+      <p><Link href={`/reimbursements/${c.claim_id}`} className="underline underline-offset-2">View details</Link> · {c.receipts} receipt{c.receipts === 1 ? "" : "s"}{c.reference ? ` · paid ${c.paid_on ? dateText(c.paid_on) : ""}, reference ${c.reference}` : ""}</p>
+      {c.can_clear ? <ClearAsManager claimId={c.claim_id} version={c.version} /> : null}
+      {c.can_confirm && c.reference ? <ConfirmDirect claimId={c.claim_id} reference={c.reference} /> : null}
+      {c.can_reconcile ? <ReconcileDirect claimId={c.claim_id} hasProof={c.held === "proof_recorded"} /> : null}
+      {c.mine && c.held === "reserved" ? (
+        <>
+          <p>Record the proof on the expense once it is paid.</p>
+          {c.can_release ? <details><summary className="min-h-11 cursor-pointer sm:min-h-0">It was not paid</summary><div className="pt-2"><ReleaseDirect claimId={c.claim_id} /></div></details> : null}
+        </>
+      ) : null}
+    </li>
+  );
+}
+
+/** Tasks for this person from database updates 128 to 131. Only what they can do now is drawn here. */
+export function SimplificationSections({ load }: { load: Simplification }) {
+  const own = load.ownFinish.state === "ok" ? load.ownFinish.data.items.filter((i) => i.can_decide || i.can_finish) : [];
+  const due = load.leaveSteps.state === "ok" ? load.leaveSteps.data.filter((r) => r.can_decide) : [];
+  const claims = load.direct.state === "ok" ? load.direct.data.filter((c) => c.can_clear || c.can_confirm || c.can_reconcile || (c.mine && c.held === "reserved")) : [];
+  const cover = load.founderCover.state === "ok" ? load.founderCover.data.filter((c) => (c.founders ?? []).length > 0) : [];
+  return (
+    <>
+      {load.ownFinish.state === "failed" ? <Failed title="Finish times to check" /> : own.length > 0 ? (
+        <Card id="own-finish" data-testid="own-finish"><CardHeader><CardTitle>Finish times to check</CardTitle></CardHeader>
+          <CardContent><ul className="space-y-4">{own.map((i) => <OwnFinishRow key={i.id} i={i} />)}</ul></CardContent></Card>
+      ) : null}
+      {load.leaveSteps.state === "failed" ? <Failed title="Delayed leave" /> : due.length > 0 ? (
+        <Card id="delayed-leave" data-testid="delayed-leave"><CardHeader><CardTitle>Delayed leave you can decide</CardTitle></CardHeader>
+          <CardContent><ul className="space-y-4">{due.map((r) => (
+            <li key={r.approval_id} data-actionable className={row}>
+              <p><strong>{r.employee_name}</strong> · {leaveTypeLabel(r.leave_type_code)} · {dates(r.start_date, r.end_date)} · {Number(r.total_days)} day{Number(r.total_days) === 1 ? "" : "s"}</p>
+              <p className="text-muted-foreground">With {r.manager_name ?? "the manager"}{r.working_days != null ? ` for ${r.working_days} working days` : ""}{r.urgent ? " · urgent" : ""}. Your decision or theirs settles it; the first one counts.</p>
+              <OverdueLeaveDecision approvalId={r.approval_id} />
+            </li>
+          ))}</ul></CardContent></Card>
+      ) : null}
+      {load.founderCover.state === "failed" ? <Failed title="Leave that can move" /> : cover.length > 0 ? (
+        <Card data-testid="founder-cover"><CardHeader><CardTitle>Move to the other CEO or CTO</CardTitle></CardHeader>
+          <CardContent><ul className="space-y-4">{cover.map((c) => (
+            <li key={c.approval_id} className={row}>
+              <p><strong>{c.employee_name}</strong> · {leaveTypeLabel(c.leave_type_code)} · {dates(c.start_date, c.end_date)} · with {c.with_name ?? "the manager"}</p>
+              <details><summary className="min-h-11 cursor-pointer sm:min-h-0">Move the decision</summary><div className="pt-2"><FounderCoverForm approvalId={c.approval_id} founders={c.founders!} /></div></details>
+            </li>
+          ))}</ul></CardContent></Card>
+      ) : null}
+      {load.direct.state === "failed" ? <Failed title="Expense approvals and payments" /> : claims.length > 0 ? (
+        <Card id="direct-expenses" data-testid="direct-expenses"><CardHeader><CardTitle>Expense approvals and payments</CardTitle></CardHeader>
+          <CardContent><ul className="space-y-4">{claims.map((c) => <ClaimRow key={c.claim_id} c={c} />)}</ul></CardContent></Card>
+      ) : null}
+    </>
+  );
+}
+
+export type WaitingRow = { key: string; what: string; who: string; next: string; since: string | null };
+
+/** Oversight: what this person is allowed to see that is with someone else, naming who acts now and what happens next. */
+export function waitingOnOthers(l: Simplification): WaitingRow[] {
+  const data = <T,>(x: Load<T[]>) => (x.state === "ok" ? x.data : []);
+  const own = l.ownFinish.state === "ok" ? l.ownFinish.data.items : [];
+  return [
+    ...own.filter((i) => !i.mine && !i.can_decide && !i.can_finish && (i.status === "waiting_approval" || i.status === "approved_held"))
+      .map((i) => ({ key: `own-finish:${i.id}`, what: `Finish time: ${i.employee_name}`, who: i.approvers ?? i.decided_by_name ?? "Nobody yet: HR names a reporting manager", next: i.status === "approved_held" ? (i.hold_reason ?? "Applying the change") : "Approve or return the proposed time", since: i.sent_at })),
+    ...data(l.leaveSteps).filter((r) => !r.can_decide)
+      .map((r) => ({ key: `leave:${r.approval_id}`, what: `Leave: ${r.employee_name}, ${dates(r.start_date, r.end_date)}`, who: r.manager_name ?? "The named reviewer", next: r.calendar_missing ? "An HR Admin confirms the working calendar" : "Manager decides", since: r.step_since })),
+    ...data(l.direct).filter((c) => !c.mine && !c.can_clear && !c.can_confirm && !c.can_reconcile)
+      .map((c) => ({ key: `expense:${c.claim_id}`, what: `Expense: ${c.claimant_name}, ${money(c.currency, c.amount)}`, who: c.held === "proof_recorded" ? (c.approver_name ?? "The approving manager") : c.claimant_name, next: c.held === "proof_recorded" ? "Confirm the payment" : c.held ? "Record the payment proof" : "Payroll pays it", since: null })),
+  ];
+}
+
+export function WaitingTable({ rows, age }: { rows: WaitingRow[]; age: (since: string | null) => string | null }) {
+  return (
+    <ul className="space-y-3" data-testid="waiting-on-others">
+      {rows.map((r) => (
+        <li key={r.key} className={row}>
+          <p className="font-medium">{r.what}</p>
+          <p><span className="text-muted-foreground">With now: </span>{r.who}</p>
+          <p><span className="text-muted-foreground">Action needed: </span>{r.next}{age(r.since) ? <span className="text-muted-foreground"> · {age(r.since)}</span> : null}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}

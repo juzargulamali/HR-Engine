@@ -213,9 +213,9 @@ export function attendanceItems(conflicts: readonly PresenceConflictRow[], windo
   return out;
 }
 
-/** The register on one company and date, filtered to what needs review, with the employee's row open. */
+/** The register on one company and date with the employee's row open. Unfiltered: a record that no longer "needs review" must still be there. */
 export function attendanceHref(companyId: string, date: string, employeeId: string): string {
-  return `/attendance?${new URLSearchParams({ companyId, date, filter: "needs_review", employee: employeeId }).toString()}`;
+  return `/attendance?${new URLSearchParams({ companyId, date, employee: employeeId }).toString()}`;
 }
 
 /** Adds `resolve=<session id>` so the register opens Resolve on that exact session. Without a match the link is the plain register link. */

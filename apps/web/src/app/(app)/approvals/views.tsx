@@ -6,14 +6,17 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { LoadError } from "@/components/workspace/states";
 import { momentDateText } from "@/lib/format/business-date";
 import { ReviewNext } from "./review-next";
+import { loadPayChangeApprovals } from "../employees/[id]/pay-change-approvals";
+import { loadSimplification, simplificationFailed } from "@/lib/approvals/simplification";
+import { WaitingTable, waitingOnOthers, type WaitingRow } from "./simplification-sections";
 import { logServerError } from "@/lib/log";
 import { loadMyWaitingRequests, waitingAgeText, type WaitingSource } from "@/lib/my-day/waiting";
 import type { createClient } from "@/lib/supabase/server";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
-export type ApprovalsTab = "me" | "mine" | "reviewed";
+export type ApprovalsTab = "me" | "waiting" | "mine" | "reviewed";
 
-export const approvalsTab = (value: string | undefined): ApprovalsTab => (value === "mine" || value === "reviewed" ? value : "me");
+export const approvalsTab = (value: string | undefined): ApprovalsTab => (value === "waiting" || value === "mine" || value === "reviewed" ? value : "me");
 
 /** Title, then the three views. Each view reads only what it shows. */
 /** The one line under the title. With a list unread there is no total and no all-clear. */
@@ -24,14 +27,14 @@ export function approvalsSummary(mine: number, incomplete: boolean, others: numb
 }
 
 export function ApprovalsHead({ tab, summary, next }: { tab: ApprovalsTab; summary?: string; next?: boolean }) {
-  const tabs: [ApprovalsTab, string, string][] = [["me", "For me", "/approvals"], ["mine", "My requests", "/approvals?tab=mine"], ["reviewed", "Reviewed", "/approvals?tab=reviewed"]];
+  const tabs: [ApprovalsTab, string, string][] = [["me", "For me", "/approvals"], ["waiting", "Waiting on others", "/approvals?tab=waiting"], ["mine", "My requests", "/approvals?tab=mine"], ["reviewed", "Reviewed", "/approvals?tab=reviewed"]];
   return (
     <div className="space-y-3">
       <div className="os-surface flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 sm:px-6 sm:py-5">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold">Approvals</h1>
           <p className="text-muted-foreground" data-testid="approvals-summary">
-            {tab === "mine" ? "Leave, older claims and Recovery Leave you sent that are still waiting." : tab === "reviewed" ? "Decisions you made on named approval steps." : summary ?? "Requests waiting on your decision."}
+            {tab === "waiting" ? "Requests you oversee that are with someone else." : tab === "mine" ? "Leave, older claims and Recovery Leave you sent that are still waiting." : tab === "reviewed" ? "Decisions you made on named approval steps." : summary ?? "Requests waiting on your decision."}
           </p>
         </div>
         {next ? <ReviewNext /> : null}
@@ -54,7 +57,9 @@ const SOURCES: Record<WaitingSource, { label: string; href: string }> = {
 /** The person's own submitted requests that still wait, from the same reader My Day uses. */
 export async function MyRequestsView({ supabase, employeeId }: { supabase: Client; employeeId: string | null }) {
   if (!employeeId) return <Card><CardContent><EmptyState dense title="No employee record is linked to this account." description="Requests you send are listed here once one is." /></CardContent></Card>;
-  const waiting = await loadMyWaitingRequests(supabase, employeeId);
+  const [waiting, extra] = await Promise.all([loadMyWaitingRequests(supabase, employeeId), loadSimplification(supabase)]);
+  const ownFinish = extra.ownFinish.state === "ok" ? extra.ownFinish.data.items.filter((i) => i.mine && (i.status === "waiting_approval" || i.status === "approved_held")) : [];
+  const ownDirect = extra.direct.state === "ok" ? extra.direct.data.filter((c) => c.mine && c.held) : [];
   const keys = Object.keys(SOURCES) as WaitingSource[];
   const failed = keys.filter((k) => waiting[k].status === "error");
   const rows = keys.flatMap((k) => {
@@ -68,7 +73,14 @@ export async function MyRequestsView({ supabase, employeeId }: { supabase: Clien
       <p className="text-sm text-muted-foreground">
         Expenses you sent are followed in <Link className="underline" href="/reimbursements">Expenses</Link>. Missing attendance reports and changes to your record appear under For me.
       </p>
-      {rows.length === 0 && failed.length === 0 ? <Card><CardContent><EmptyState dense title="Nothing you sent is waiting." description="Leave, claims and Recovery Leave you send appear here until decided." /></CardContent></Card> : null}
+      {extra.ownFinish.state === "failed" || extra.direct.state === "failed" ? <LoadError what="your finish time requests or expense payments" retryHref="/approvals?tab=mine" /> : null}
+      {ownFinish.length + ownDirect.length > 0 ? (
+        <Card><CardContent><ul className="space-y-2 text-sm">
+          {ownFinish.map((i) => <li key={i.id}><Link className="font-semibold text-primary hover:underline" href="/attendance">Your finish time</Link>: {i.status === "approved_held" ? `approved, not applied yet. ${i.hold_reason ?? ""}` : `waiting for ${i.approvers || "someone who can check it"}`}</li>)}
+          {ownDirect.map((c) => <li key={c.claim_id}><Link className="font-semibold text-primary hover:underline" href={`/reimbursements/${c.claim_id}`}>Expense paid directly</Link>: {c.held === "proof_recorded" ? `waiting for ${c.approver_name ?? "the approver"} to confirm payment` : "held for your payment and proof"}</li>)}
+        </ul></CardContent></Card>
+      ) : null}
+      {rows.length === 0 && failed.length === 0 && ownFinish.length + ownDirect.length === 0 ? <Card><CardContent><EmptyState dense title="Nothing you sent is waiting." description="Leave, claims and Recovery Leave you send appear here until decided." /></CardContent></Card> : null}
       {rows.length > 0 ? (
         <Card>
           <CardContent>
@@ -130,5 +142,36 @@ export async function ReviewedView({ supabase, userId, timeZone, payrollLink }: 
         </p>
       </CardContent>
     </Card>
+  );
+}
+
+/** Oversight rows only: who acts now and what they must do. A list that cannot be read says so. */
+export async function WaitingView({ supabase, grants }: { supabase: Client; grants: readonly { role: string }[] }) {
+  const [simplification, oversight, payChanges] = await Promise.all([
+    loadSimplification(supabase),
+    (supabase as unknown as { rpc(n: string): PromiseLike<{ data: unknown; error: unknown }> }).rpc("approvals_oversight"),
+    grants.some((g) => g.role === "hr_admin" || g.role === "finance" || g.role === "ceo" || g.role === "cto") ? loadPayChangeApprovals(supabase) : Promise.resolve(null),
+  ]);
+  const now = new Date();
+  const withOthers = (payChanges?.state === "ok" ? payChanges.approvals : []).filter((a) => a.status === "waiting" && a.my_part !== "approve");
+  // Who holds each step now: the CEO or CTO while the authorisation is missing, otherwise the Finance check (row 130).
+  const stepsRead = withOthers.length > 0
+    ? await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }> }).rpc("pay_change_steps", { p_ids: withOthers.map((a) => a.id) })
+    : { data: [], error: null };
+  const steps = new Map((Array.isArray(stepsRead.data) ? (stepsRead.data as { id: string; needs_authority: boolean; authorised_by: string | null; founder_names: string | null; check_names: string | null }[]) : []).map((x) => [x.id, x]));
+  const holder = (id: string) => { const x = steps.get(id); return x ? (x.needs_authority && !x.authorised_by ? x.founder_names : x.check_names) : null; };
+  const rows: WaitingRow[] = [
+    ...waitingOnOthers(simplification),
+    ...(Array.isArray(oversight.data) ? (oversight.data as WaitingRow[]) : []),
+    ...withOthers.map((a) => ({ key: `pay:${a.id}`, what: `Pay change: ${a.employee_name ?? "an employee"}`, who: holder(a.id) ?? (a.approvers.join(" or ") || "Nobody yet"), next: a.next_step, since: a.prepared_at })),
+  ];
+  const failed = simplificationFailed(simplification) || payChanges?.state === "failed" || !!oversight.error;
+  return (
+    <>
+      {failed ? <LoadError what="part of what is with others" retryHref="/approvals?tab=waiting" note="This does not mean nothing is waiting." /> : null}
+      {rows.length === 0 ? (failed ? null : <Card><CardContent><EmptyState dense title="Nothing you oversee is waiting on someone else." /></CardContent></Card>) : (
+        <WaitingTable rows={rows} age={(since) => waitingAgeText(since, now) ?? null} />
+      )}
+    </>
   );
 }

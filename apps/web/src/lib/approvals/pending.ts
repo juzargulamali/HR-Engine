@@ -71,8 +71,12 @@ export async function loadMyPendingApprovals(supabase: Supabase, viewer: { userI
   const queueRows = (inbox.data ?? []).filter((r) => r.approver_id === null);
   const queued = new Set(queueRows.map((r) => r.approval_id));
   const hrFinal = await loadHrFinalSteps(supabase);
+  // Classified expenses have no approval step; the database's own queue says who may act now. Counted here as in the list below.
+  const expenses = await expenseRpc(supabase, "expense_my_queue");
+  if (expenses.error) throw expenses.error;
+  const expenseCount = Array.isArray(expenses.data) ? expenses.data.length : 0;
   const stamps = [...hrFinal.map((r) => r.since), (direct.data?.[0] as { created_at?: string } | undefined)?.created_at, ...queueRows.map((r) => r.approval_created_at as string | null)].filter((x): x is string => !!x).sort();
-  return { count: (direct.count ?? 0) + queued.size + hrFinal.length, oldest: stamps[0] ?? null };
+  return { count: (direct.count ?? 0) + queued.size + hrFinal.length + expenseCount, oldest: stamps[0] ?? null };
 }
 
 export async function loadMyPendingApprovalCount(supabase: Supabase, viewer: { userId: string }): Promise<number> {
@@ -89,6 +93,8 @@ export type PendingApprovalItem = {
   title: string;
   /** A plain date (YYYY-MM-DD) the decision is needed by, when the record has one (a leave request that starts on it). */
   dueDate: string | null;
+  /** Where the task is done, when it is not a plain approval step. */
+  href?: string;
 };
 
 const ENTITY_TITLE: Record<string, string> = {

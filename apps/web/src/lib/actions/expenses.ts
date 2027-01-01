@@ -171,6 +171,18 @@ export async function attachProof(input: { kind: "pay"; claimId: string; paidOn:
   return { error: done.error ? refusal(done.error) : null };
 }
 
+/** The claimant's proof of a direct payment made under the manager's approval. Recording it is not payment: the approver confirms. */
+export async function attachDirectProof(input: { claimId: string; paidOn: string; reference: string; receipt: ExpenseInput["receipt"] }): Promise<{ error: string | null; startAgain?: boolean }> {
+  const receipt = receiptSchema.safeParse(input.receipt);
+  if (!z.string().uuid().safeParse(input.claimId).success) return { error: "Check the details and try again." };
+  if (!receipt.success) return { error: "Attach the proof of payment." };
+  const stored = await storedUpload(receipt.data);
+  if (stored.error !== null) return { error: stored.error, startAgain: stored.startAgain };
+  const done = await run("expense_direct_proof", { p_claim: input.claimId, p_paid_on: input.paidOn, p_reference: input.reference, p_evidence_path: stored.path, p_evidence_sha256: stored.sha });
+  refresh(input.claimId);
+  return { error: done.error ? refusal(done.error) : null };
+}
+
 /** The jobs that can be used for a cost of this date. `null` = they could not be read. */
 export async function jobsOn(date: string, employeeId: string | null): Promise<ExpenseJob[] | null> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;

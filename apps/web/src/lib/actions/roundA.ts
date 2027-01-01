@@ -64,7 +64,7 @@ async function alreadyReported(db: Awaited<ReturnType<typeof createClient>>, wor
   const day = dateText(workDate);
   if (!row) return `You already reported ${day}. Your new details weren’t saved. Open Approvals to see that report.`;
   const times = `${row.from_time.slice(0, 5)} to ${row.to_time.slice(0, 5)}`;
-  if (row.status === "recorded") return `You already reported ${day}, ${times}, and HR has recorded it. Your new details weren’t saved. If it’s wrong, open Approvals, Changes to records, and use “Something is wrong?”, or ask HR.`;
+  if (row.status === "recorded") return `You already reported ${day}, ${times}, and HR has recorded it. Your new details weren’t saved. If it’s wrong, open Approvals, Changes to records, and use “Request a change”, or ask HR.`;
   return `You already have an open report for ${day}, ${times}. Your new details weren’t saved. ${gapWaiting(row)}. To change it, ask them to note what’s different; HR can then decline it and you report the day again.`;
 }
 

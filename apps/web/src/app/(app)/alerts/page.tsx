@@ -13,7 +13,10 @@ import { withParams } from "@/components/workspace/url-state";
 import { loadHrQueue } from "@/lib/hr/queue-data";
 import { CONTRACT_LOOKAHEAD_DAYS, DOCUMENT_LOOKAHEAD_DAYS, QUEUE_GROUPS, countByState, STATE_LABEL, type QueueItem, type QueueState } from "@/lib/hr/queue";
 import { cn } from "@/lib/utils";
-import { QueueList } from "./queue-list";
+import { QueueList, withFrom } from "./queue-list";
+import { IncidentDialog } from "./incident-dialog";
+import { IncidentDetail, type Incident } from "./incident";
+import { ReconcileAlerts } from "../approvals/simplification-controls";
 
 export const metadata = { title: "Alerts" };
 
@@ -43,7 +46,16 @@ export default async function AlertsPage({ searchParams }: { searchParams?: Prom
   const view: View = (VIEWS as readonly string[]).includes(sp.view ?? "") ? (sp.view as View) : "all";
   const q = (sp.q ?? "").trim().slice(0, 100).toLowerCase();
 
-  const scoped = data.items.filter((i) =>
+  // The exact incident behind each working-time alert: one read for the page (row 129). Not installed adds nothing; a failed read is said.
+  const supabase = await createClient();
+  const incidentRead = await (supabase as unknown as { rpc(n: string): PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }> }).rpc("recovery_alert_incidents");
+  const incidentsMissing = incidentRead.error?.code === "PGRST202" || incidentRead.error?.code === "42883";
+  const incidents = new Map((Array.isArray(incidentRead.data) ? (incidentRead.data as Incident[]) : []).map((i) => [i.alert_id, i]));
+  // The same hours listed twice (the alert and its verification) are one incident: the alert carries the check.
+  const covered = new Set([...incidents.values()].flatMap((i) => i.verify.map((v) => v.window_id)));
+  const items = data.items.filter((i) => !(i.kind === "attendance" && covered.has(i.sourceId)));
+
+  const scoped = items.filter((i) =>
     (!company || i.companyId === company)
     && (group.kinds.length === 0 || group.kinds.includes(i.kind))
     && (!q || (i.employeeName ?? "").toLowerCase().includes(q)),
@@ -62,11 +74,18 @@ export default async function AlertsPage({ searchParams }: { searchParams?: Prom
   ];
 
   // The processor's health is one line here (an alert may arrive late); its detail and the database fingerprint are in Administration.
-  const supabase = await createClient();
   const { data: status } = await supabase.rpc("recovery_scheduler_status");
   const processorLate = !!status && (status.stale || status.open_failures > 0 || (status.windows_policy_active && !status.scheduler_ready.ready));
 
   const nothing = scoped.length === 0;
+  const review = Object.fromEntries(scoped.filter((i) => i.kind === "recovery_alert" && incidents.has(i.sourceId)).map((i) => [i.key, (
+    <IncidentDialog key={i.key} label="Review" title={`${incidents.get(i.sourceId)!.employee_name}: ${i.issue}`}>
+      <IncidentDetail i={incidents.get(i.sourceId)!} recordHref={withFrom(i.href, "alerts")} />
+    </IncidentDialog>
+  )]));
+  // Acknowledged alerts the source already proves resolved: HR Admin moves them to history (audited, safe to repeat).
+  const resolved = [...incidents.values()].filter((i) => i.status === "acknowledged" && ["replaced", "cleared", "handled"].includes(i.outcome));
+  const reconcile = [...new Set(resolved.map((i) => i.company_id))].filter((c) => (!company || c === company) && session.grants.some((g) => g.role === "hr_admin" && (g.companyId === null || g.companyId === c)));
 
   return (
     <div className="space-y-6">
@@ -83,6 +102,12 @@ export default async function AlertsPage({ searchParams }: { searchParams?: Prom
         <p className="text-muted-foreground">Everything HR needs to act on, in one list. As of {today}.</p>
       </div>
 
+      {incidentRead.error && !incidentsMissing ? <LoadError what="the details of the working-time alerts" retryHref={retryHref} /> : null}
+      {reconcile.map((c) => {
+        const n = resolved.filter((i) => i.company_id === c).length;
+        const name = data.companies.find((x) => x.id === c)?.name;
+        return <ReconcileAlerts key={c} companyId={c} label={`Move ${n} resolved ${n === 1 ? "alert" : "alerts"} to history${data.companies.length > 1 && name ? ` (${name})` : ""}`} />;
+      })}
       {!read ? <LoadError what={`part of the alerts (${data.failed.join(", ")})`} retryHref={retryHref} /> : null}
       {processorLate ? (
         <Alert variant="warning" data-testid="processor-late">
@@ -108,9 +133,9 @@ export default async function AlertsPage({ searchParams }: { searchParams?: Prom
         <EmptyState dense title="Nothing needs attention right now." description={filtersInUse ? "No items match these filters." : "No contract, probation, document, attendance or recovery items are due."} />
       ) : (
         <div className="space-y-8">
-          {show("needs_action") ? <QueueList title="Needs action" tone="needs_action" items={by("needs_action")} from="alerts" empty={read ? "Nothing needs action." : null} /> : null}
-          {show("due_soon") ? <QueueList title="Due soon" tone="due_soon" items={by("due_soon")} from="alerts" empty={read ? "Nothing is coming up." : null} /> : null}
-          {show("acknowledged") ? <QueueList title="Acknowledged" tone="acknowledged" items={by("acknowledged")} from="alerts" empty={read ? "Nothing has been acknowledged." : null} /> : null}
+          {show("needs_action") ? <QueueList title="Needs action" tone="needs_action" items={by("needs_action")} review={review} from="alerts" empty={read ? "Nothing needs action." : null} /> : null}
+          {show("due_soon") ? <QueueList title="Due soon" tone="due_soon" items={by("due_soon")} review={review} from="alerts" empty={read ? "Nothing is coming up." : null} /> : null}
+          {show("acknowledged") ? <QueueList title="Acknowledged" tone="acknowledged" items={by("acknowledged")} review={review} from="alerts" empty={read ? "Nothing has been acknowledged." : null} /> : null}
         </div>
       )}
     </div>
