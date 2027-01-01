@@ -244,6 +244,15 @@ begin
   return jsonb_build_object('share_id', s.id, 'repeat', false, 'status', s.status, 'revision', s.revision, 'expires_at', s.expires_at, 'provider_ref', null);
 end $$;
 
+-- 1b. Record the provider reference the moment the link exists, BEFORE anything else is asked of the provider. A lost answer afterwards leaves a pending share that already points at its link: the retry
+-- reads that link back and finishes or revokes it, and if the share is never finished the link is on the revoke list (revoke_pending), never untracked. A null reference clears it after a verified revoke.
+create or replace function proj_file_share_note_ref(p_actor uuid, p_share uuid, p_ref text)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform file_act_as(p_actor);
+  update proj_file_shares set provider_ref = left(p_ref, 400), revoke_pending = (p_ref is not null) where id = p_share and issued_by = p_actor and status = 'pending';
+end $$;
+
 -- 2. Confirm: success only when the provider proved all three controls. Otherwise the share is marked failed with the honest reason and nothing is shown as shared.
 create or replace function proj_file_share_confirm(p_actor uuid, p_share uuid, p_provider_ref text, p_recipient_bound boolean, p_expiry_enforced boolean, p_revocable boolean)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -255,7 +264,7 @@ begin
   if s.status = 'active' then return jsonb_build_object('outcome', 'active'); end if;
   if s.status <> 'pending' then return jsonb_build_object('outcome', s.status); end if;
   if coalesce(p_recipient_bound, false) and coalesce(p_expiry_enforced, false) and coalesce(p_revocable, false) and p_provider_ref is not null then
-    update proj_file_shares set status = 'active', provider_ref = left(p_provider_ref, 400) where id = s.id;
+    update proj_file_shares set status = 'active', provider_ref = left(p_provider_ref, 400), revoke_pending = false where id = s.id;
     return jsonb_build_object('outcome', 'active');
   end if;
   update proj_file_shares set status = 'failed', failure_reason = case when not coalesce(p_recipient_bound, false) then 'recipient_not_bound' when not coalesce(p_expiry_enforced, false) then 'expiry_not_enforced'
@@ -335,11 +344,11 @@ grant execute on function proj_file_share_allowed(uuid) to authenticated;
 revoke all on function proj_site_file_select(uuid, uuid[], timestamptz), proj_site_file_selection(uuid), proj_my_site_files(), proj_site_file_open(uuid), proj_file_share_authorise(uuid, uuid, boolean), proj_file_shares_list(uuid) from public, anon;
 grant execute on function proj_site_file_select(uuid, uuid[], timestamptz), proj_site_file_selection(uuid), proj_my_site_files(), proj_site_file_open(uuid), proj_file_share_authorise(uuid, uuid, boolean), proj_file_shares_list(uuid) to authenticated;
 revoke all on function proj_file_share_begin(uuid, uuid, text, text, integer), proj_file_share_confirm(uuid, uuid, text, boolean, boolean, boolean), proj_file_share_fail(uuid, uuid, text),
-                       proj_file_share_withdraw(uuid, uuid, text), proj_file_share_revoked(uuid, uuid), proj_file_shares_to_revoke(uuid) from public, anon, authenticated;
+                       proj_file_share_withdraw(uuid, uuid, text), proj_file_share_revoked(uuid, uuid), proj_file_shares_to_revoke(uuid), proj_file_share_note_ref(uuid, uuid, text) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function proj_file_share_begin(uuid, uuid, text, text, integer), proj_file_share_confirm(uuid, uuid, text, boolean, boolean, boolean), proj_file_share_fail(uuid, uuid, text),
-                              proj_file_share_withdraw(uuid, uuid, text), proj_file_share_revoked(uuid, uuid), proj_file_shares_to_revoke(uuid) to service_role;
+                              proj_file_share_withdraw(uuid, uuid, text), proj_file_share_revoked(uuid, uuid), proj_file_shares_to_revoke(uuid), proj_file_share_note_ref(uuid, uuid, text) to service_role;
   end if;
 end $$;
 revoke all on function proj_files_end_shares() from public, anon, authenticated;

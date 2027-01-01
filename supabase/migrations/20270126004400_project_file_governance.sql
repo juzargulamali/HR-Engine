@@ -364,3 +364,10 @@ do $$ begin
     grant execute on function proj_file_restore(uuid, uuid, text) to service_role;
   end if;
 end $$;
+
+-- The trusted server reads this (and only this) to decide whether a restored file must come back as exactly the recorded revision.
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function proj_file_references(uuid) to service_role;
+  end if;
+end $$;

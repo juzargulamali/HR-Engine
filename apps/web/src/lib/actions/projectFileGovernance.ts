@@ -10,7 +10,8 @@ import { openLatestSavedContent, openRecordedRevision } from "@/lib/m365/boundOp
 import { projectFilePolicy, type PolicyReader } from "@/lib/m365/workingPolicy";
 import { TEMP_ADDRESS_NOTICE } from "@/lib/m365/types";
 import type { FileAddress } from "./fileWorkspace";
-import { SHARE_MESSAGES } from "@/lib/m365/external-share";
+import { issueShare, SHARE_MESSAGES, withdrawShare, type ShareDb, type SharePort } from "@/lib/m365/external-share";
+import { shareProviderFor } from "@/lib/m365/share-runtime";
 
 // D4 to D9 staff actions around project working files: who may work on a file, which files a site-only technician is shown, what a removal would affect, and the manager's restore.
 // Every decision is made by the database at the moment of the request (migrations 132 and 133). Nothing here touches Microsoft except the restore's read-only check, and nothing here runs unless the
@@ -60,7 +61,11 @@ export async function restoreProjectFile(projectId: string, fileId: string): Pro
       const ws = await rt.deps.store.getWorkspace("project", projectId);
       if (!ws) return { error: RESTORE_MESSAGES.unreadable! };
       const moved = await verifyWorkspaceRoot(rt.deps, ws);
-      state = moved ? "unreadable" : await providerStateOf(rt.deps.port, rt.deps.driveId, { itemId: row.data.cloud_item_id as string }, (it) => isUnderRoot(rt.deps, it, ws.rootItemId));
+      // The rule is explicit. An ordinary working file follows its LATEST saved content, so a newer save since the removal is fine as long as it is the same item in this project's folder. A file that something
+      // protects (completion evidence, a submission, a link, or anything we cannot rule out) must come back as exactly the revision that was recorded. A removal is refused while a file is protected, so this is a
+      // second, defensive check: if it cannot be answered it counts as protected and needs the recorded revision.
+      const protectedFile = await isProtected(adm, fileId);
+      state = moved ? "unreadable" : await providerStateOf(rt.deps.port, rt.deps.driveId, { itemId: row.data.cloud_item_id as string, etag: (row.data.cloud_etag as string | null) ?? null, exactRevision: protectedFile }, (it) => isUnderRoot(rt.deps, it, ws.rootItemId));
     } catch { state = "unreadable"; }
   }
   const r = await adm.rpc("proj_file_restore", { p_actor: actor, p_file: fileId, p_provider_state: state });
@@ -68,6 +73,18 @@ export async function restoreProjectFile(projectId: string, fileId: string): Pro
   const out = r.data as { outcome: string; reason?: string };
   if (out.outcome === "restored" || out.outcome === "already_live") { revalidatePath(`/projects/${projectId}`, "layout"); return { error: null, message: RESTORE_MESSAGES[out.outcome]! }; }
   return { error: RESTORE_MESSAGES[out.reason ?? "unreadable"] ?? RESTORE_MESSAGES.unreadable! };
+}
+
+/** True when the file is used as completion evidence or by a link or submission, or when that could not be read (fail safe: then the exact recorded revision is required). */
+async function isProtected(adm: NonNullable<ReturnType<typeof adminClient>>, fileId: string): Promise<boolean> {
+  try {
+    const c = await adm.from("proj_completions").select("id").eq("file_id", fileId).is("reopened_at", null).limit(1);
+    if (c.error) return true;
+    if ((c.data ?? []).length > 0) return true;
+    const refs = await (adm as unknown as { rpc: (fn: string, a: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }> }).rpc("proj_file_references", { p_file: fileId });
+    if (refs.error) return true;
+    return Array.isArray(refs.data) && refs.data.length > 0;
+  } catch { return true; }
 }
 
 export type Colleague = { userId: string; name: string; company: string };
@@ -132,16 +149,52 @@ export async function openSiteFile(fileId: string): Promise<FileAddress> {
 }
 
 /**
- * D7: share ONE reviewed file with ONE named person, view only, for a fixed time. OFF by default. The database is asked first (company switch on AND the site policy recorded as verified by the owner, and this
- * person allowed to share); if it says no, nothing else happens. The live provider step (a people-restricted, expiring link whose binding is read back before success is reported) is in
- * lib/m365/external-share.ts and is not connected to a live adapter in this release: until the owner pack connects it, an allowed person is told plainly that it cannot be done yet, and no record is created.
+ * D7: share ONE file outside the company: one named recipient, view only, seven days, on a frozen copy of the reviewed revision. The database decides first (sharing switched on for the company, the
+ * policy verified, the person allowed to share); if it says no nothing else happens. The provider step (`issueShare`) runs only through a provider that is connected: in this release that is the local
+ * stand-in, switched on explicitly and never in a hosted environment, so on a real system the honest answer is "not connected" and nothing is shared. `key` identifies ONE attempt: repeating it after an
+ * unclear outcome reads back what was started and never sends a second invitation.
  */
-export async function shareProjectFile(projectId: string, fileId: string, recipient: string): Promise<R<{ message: string }>> {
+export async function shareProjectFile(projectId: string, fileId: string, recipient: string, key: string): Promise<R<{ message: string; address: string | null; unclear: boolean }>> {
   if (!uuid.safeParse(projectId).success || !uuid.safeParse(fileId).success) return { error: "Missing file." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipient.trim()) || recipient.length > 200) return { error: "Enter the recipient's e-mail address." };
-  const allowed = await (await db()).rpc("proj_file_share_allowed", { p_project: projectId });
+  if (key.length < 8 || key.length > 100) return { error: "The request could not be identified. Reload and try again." };
+  const client = await db();
+  const allowed = await client.rpc("proj_file_share_allowed", { p_project: projectId });
   if (allowed.error || allowed.data !== true) return { error: SHARE_MESSAGES.off };
-  return { error: SHARE_MESSAGES.notEnforced };
+  const provider = shareProviderFor();
+  if (!provider) return { error: SHARE_MESSAGES.notConnected };
+  const adm = adminClient();
+  const { data: auth } = await client.auth.getUser();
+  const f = await client.from("proj_files").select("id, cloud_item_id, cloud_revision, original_name").eq("id", fileId).eq("project_id", projectId).eq("kind", "cloud").is("deleted_at", null).maybeSingle();
+  if (!adm || !auth.user || f.error || !f.data?.cloud_item_id || !f.data.cloud_revision) return { error: SHARE_MESSAGES.unavailable };
+  const safeName = String(f.data.original_name).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80) || "file";
+  const r = await issueShare({ db: adm as unknown as ShareDb, files: provider.files, share: provider.share, actor: auth.user.id, shareFolderId: provider.shareFolderId },
+    { fileId, recipient, key, itemId: f.data.cloud_item_id as string, revisionId: f.data.cloud_revision as string, safeName });
+  if (!r.ok) return "unclear" in r && r.unclear ? { error: null, message: r.message, address: null, unclear: true } : { error: r.message };
+  revalidatePath(`/projects/${projectId}/documents`);
+  return { error: null, message: SHARE_MESSAGES.done, address: r.address, unclear: false };
+}
+
+export type FileShare = { shareId: string; recipient: string; revision: string; expiresAt: string; state: string; revokePending: boolean };
+/** D7: the history of shares of one file (recipient, revision, end date, state). Expired ones read as ended. No address is ever kept or shown here. Manager or an allowed Sales employee; a failed read says so. */
+export async function listFileShares(fileId: string): Promise<R<{ shares: FileShare[] }>> {
+  if (!uuid.safeParse(fileId).success) return { error: "Missing file." };
+  const r = await (await db()).rpc("proj_file_shares_list", { p_file: fileId });
+  if (r.error) return { error: "The sharing history could not be loaded." };
+  return { error: null, shares: ((r.data ?? []) as { share_id: string; recipient: string; revision: string; expires_at: string; state: string; revoke_pending: boolean }[]).map((x) => ({ shareId: x.share_id, recipient: x.recipient, revision: x.revision, expiresAt: x.expires_at, state: x.state, revokePending: x.revoke_pending })) };
+}
+
+/** D7: end a share now. It ends in Enginious OS at once; the provider link is then revoked, and if that cannot be done right now it stays on the list to retry (it says so). */
+export async function withdrawFileShare(projectId: string, shareId: string): Promise<R<{ message: string }>> {
+  if (!uuid.safeParse(projectId).success || !uuid.safeParse(shareId).success) return { error: "Missing share." };
+  const client = await db(); const adm = adminClient(); const { data: auth } = await client.auth.getUser();
+  if (!adm || !auth.user) return { error: SHARE_MESSAGES.unavailable };
+  const provider = shareProviderFor();
+  const noProvider: SharePort = { createLink: async () => { throw new Error("none"); }, grant: async () => {}, inspect: async () => { throw new Error("none"); }, list: async () => [], revoke: async () => { throw new Error("not connected"); } };
+  const r = await withdrawShare({ db: adm as unknown as ShareDb, share: provider?.share ?? noProvider, actor: auth.user.id }, shareId);
+  if (!r.ok) return { error: r.message };
+  revalidatePath(`/projects/${projectId}/documents`);
+  return { error: null, message: r.revoked ? "Sharing ended. The link no longer works." : "Sharing ended here. Removing the link at Microsoft could not be done just now; it is kept on the list to retry." };
 }
 
 

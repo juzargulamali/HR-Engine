@@ -5,11 +5,15 @@
 import { CloudError, type CloudFilePort } from "./types";
 
 /** What the provider says about one share after it was made (read back, never assumed). */
-export type Inspected = { exists: boolean; recipients: string[]; expiresAt: string | null; roles: string[]; anonymous: boolean; organisationWide: boolean };
+export type Inspected = { exists: boolean; recipients: string[]; expiresAt: string | null; roles: string[]; anonymous: boolean; organisationWide: boolean; address?: string | null };
 export interface SharePort {
-  /** Make a view-only, named-recipient link on `itemId` that ends at `expiresAt`. `address` is the reusable URL: handed back once, never stored. */
-  link(itemId: string, a: { recipient: string; expiresAt: string }): Promise<{ ref: string; address: string }>;
+  /** Step 1: make a view-only link restricted to named people on `itemId` (nobody named yet) that ends at `expiresAt`. `address` is the reusable URL: handed back once, never stored. */
+  createLink(itemId: string, a: { expiresAt: string }): Promise<{ ref: string; address: string }>;
+  /** Step 2: name the ONE recipient on that link (this is what sends the invitation). Only called when a read-back shows nobody is named yet. */
+  grant(ref: string, recipient: string): Promise<void>;
   inspect(ref: string): Promise<Inspected>;
+  /** The references of every link on an item: used to clean up after a lost answer to step 1. */
+  list(itemId: string): Promise<string[]>;
   /** Idempotent: revoking a share that is already gone is a success. */
   revoke(ref: string): Promise<void>;
 }
@@ -21,6 +25,8 @@ export const SHARE_MESSAGES = {
   cannot: "This file cannot be shared outside the company.",
   notEnforced: "This could not be shared: Microsoft 365 did not confirm that only the named person can open it until the end date. Nothing was shared.",
   unavailable: "This could not be shared just now. Nothing was shared. Try again.",
+  unclear: "We could not confirm whether this was shared. Nothing is shown as shared. Use Try again to check: it finishes or removes what was started and never sends a second invitation.",
+  notConnected: "Sharing outside the company is not connected to Microsoft 365 yet. Nothing was shared.",
   done: "Shared. Send the person the link; it opens for them only, until the end date.",
 } as const;
 type Fail = { ok: false; message: string };
@@ -33,31 +39,47 @@ async function copyOf(port: CloudFilePort, itemId: string, versionId: string, fo
 }
 
 export async function issueShare(d: { db: ShareDb; files: CloudFilePort; share: SharePort; actor: string; shareFolderId: string }, a: { fileId: string; recipient: string; key: string; days?: number; itemId: string; revisionId: string; safeName: string }):
-  Promise<{ ok: true; shareId: string; expiresAt: string; address: string | null; repeat: boolean } | Fail> {
+  Promise<{ ok: true; shareId: string; expiresAt: string; address: string | null; repeat: boolean } | (Fail & { unclear?: true })> {
+  const recipient = a.recipient.trim().toLowerCase();
   const begun = await d.db.rpc("proj_file_share_begin", { p_actor: d.actor, p_file: a.fileId, p_recipient: a.recipient, p_key: a.key, p_days: a.days ?? 7 });
   if (begun.error) return { ok: false, message: plain(begun.error.message) };
   const b = begun.data as { share_id: string; repeat: boolean; status: string; expires_at: string; provider_ref: string | null };
   if (b.repeat && b.status === "active") return { ok: true, shareId: b.share_id, expiresAt: b.expires_at, address: null, repeat: true };      // the address is never returned twice
   if (b.repeat && b.status !== "pending") return { ok: false, message: SHARE_MESSAGES.unavailable };
-  const fail = async (why: string, ref: string | null): Promise<Fail> => { await d.db.rpc("proj_file_share_confirm", { p_actor: d.actor, p_share: b.share_id, p_provider_ref: ref, p_recipient_bound: false, p_expiry_enforced: false, p_revocable: false }); void why; return { ok: false, message: SHARE_MESSAGES.notEnforced }; };
-  let ref: string | null = null;
+  const note = (ref: string | null) => d.db.rpc("proj_file_share_note_ref", { p_actor: d.actor, p_share: b.share_id, p_ref: ref });
+  const fail = async (ref: string | null): Promise<Fail> => { await d.db.rpc("proj_file_share_confirm", { p_actor: d.actor, p_share: b.share_id, p_provider_ref: ref, p_recipient_bound: false, p_expiry_enforced: false, p_revocable: false }); return { ok: false, message: SHARE_MESSAGES.notEnforced }; };
+  let ref: string | null = b.provider_ref;                                // a retry of a share that already has a link reads it back first: it never makes a second link
+  let address: string | null = null; let copyId: string | null = null;
   try {
-    // the reviewed revision only: a frozen copy, named for the share, so nothing the team saves later is ever behind the link
-    const copyId = await copyOf(d.files, a.itemId, a.revisionId, d.shareFolderId, `${b.share_id}-${a.safeName}`);
-    if (!copyId) { await d.db.rpc("proj_file_share_fail", { p_actor: d.actor, p_share: b.share_id, p_reason: "copy_failed" }); return { ok: false, message: SHARE_MESSAGES.unavailable }; }
-    const made = await d.share.link(copyId, { recipient: a.recipient.trim().toLowerCase(), expiresAt: b.expires_at });
-    ref = made.ref;
-    const seen = await d.share.inspect(ref);
-    const bound = seen.exists && seen.recipients.length === 1 && seen.recipients[0]!.toLowerCase() === a.recipient.trim().toLowerCase() && !seen.anonymous && !seen.organisationWide && seen.roles.length === 1 && seen.roles[0] === "read";
+    if (ref) {
+      const seen = await d.share.inspect(ref);
+      if (!seen.exists) { await note(null); ref = null; }                    // the link is gone at the provider: start again, once
+    }
+    if (!ref) {
+      // the reviewed revision only: a frozen copy, named for the share, so nothing the team saves later is ever behind the link
+      copyId = await copyOf(d.files, a.itemId, a.revisionId, d.shareFolderId, `${b.share_id}-${a.safeName}`);
+      if (!copyId) { await d.db.rpc("proj_file_share_fail", { p_actor: d.actor, p_share: b.share_id, p_reason: "copy_failed" }); return { ok: false, message: SHARE_MESSAGES.unavailable }; }
+      try { const made = await d.share.createLink(copyId, { expiresAt: b.expires_at }); ref = made.ref; address = made.address; }
+      catch (e) {
+        // the answer to "make a link" was lost: the copy is ours alone, so any link found on it is ours; remove them all, then report honestly that nothing is shared
+        try { for (const r of await d.share.list(copyId)) await d.share.revoke(r); } catch { await d.db.rpc("proj_file_share_fail", { p_actor: d.actor, p_share: b.share_id, p_reason: "link_cleanup_failed" }); return { ok: false, message: SHARE_MESSAGES.unclear, unclear: true }; }
+        await d.db.rpc("proj_file_share_fail", { p_actor: d.actor, p_share: b.share_id, p_reason: e instanceof CloudError ? e.kind : "provider_error" });
+        return { ok: false, message: SHARE_MESSAGES.unavailable };
+      }
+      await note(ref);                                                       // recorded at once: from here on a lost answer leaves a tracked, revocable link
+    }
+    let seen = await d.share.inspect(ref!);
+    address ??= seen.address ?? null;
+    if (seen.exists && seen.recipients.length === 0) { await d.share.grant(ref!, recipient); seen = await d.share.inspect(ref!); }      // the invitation goes out only when nobody is named yet
+    const bound = seen.exists && seen.recipients.length === 1 && seen.recipients[0]!.toLowerCase() === recipient && !seen.anonymous && !seen.organisationWide && seen.roles.length === 1 && seen.roles[0] === "read";
     const ends = !!seen.expiresAt && Date.parse(seen.expiresAt) <= Date.parse(b.expires_at) + 60_000;
     const c = await d.db.rpc("proj_file_share_confirm", { p_actor: d.actor, p_share: b.share_id, p_provider_ref: ref, p_recipient_bound: bound, p_expiry_enforced: ends, p_revocable: true });
-    if (c.error || (c.data as { outcome?: string })?.outcome !== "active") { await revokeQuietly(d, b.share_id, ref); return { ok: false, message: SHARE_MESSAGES.notEnforced }; }
-    return { ok: true, shareId: b.share_id, expiresAt: b.expires_at, address: made.address, repeat: false };
+    if (c.error || (c.data as { outcome?: string })?.outcome !== "active") { await revokeQuietly(d, b.share_id, ref!); return { ok: false, message: SHARE_MESSAGES.notEnforced }; }
+    return { ok: true, shareId: b.share_id, expiresAt: b.expires_at, address, repeat: false };
   } catch (e) {
-    // a lost or failed provider answer: the row stays PENDING (or failed) and the same key repeats safely; anything created is recorded for revocation, never left silently
-    if (ref) return fail(e instanceof CloudError ? e.kind : "error", ref);
-    await d.db.rpc("proj_file_share_fail", { p_actor: d.actor, p_share: b.share_id, p_reason: e instanceof CloudError ? e.kind : "provider_error" });
-    return { ok: false, message: SHARE_MESSAGES.unavailable };
+    // a lost or failed provider answer after the link exists: the share stays PENDING with its link recorded; the same key reads it back and finishes or removes it
+    void e;
+    return { ok: false, message: SHARE_MESSAGES.unclear, unclear: true };
   }
 }
 async function revokeQuietly(d: { db: ShareDb; share: SharePort; actor: string }, shareId: string, ref: string) {
@@ -97,21 +119,27 @@ export function createGraphSharePort(o: { driveId: string; getToken: () => Promi
   const refOf = (item: string, perm: string) => `${item}|${perm}`;
   const split = (ref: string) => { const [item, perm] = ref.split("|"); return { item: item!, perm: perm! }; };
   return {
-    async link(itemId, a) {
+    async createLink(itemId, a) {
       const made = (await call("POST", `${drive}/items/${encodeURIComponent(itemId)}/createLink`, { type: "view", scope: "users", expirationDateTime: a.expiresAt, retainInheritedPermissions: false })) as { id?: string; link?: { webUrl?: string } } | null;
       if (!made?.id || !made.link?.webUrl) throw new CloudError("unavailable", "no link");
-      const ref = refOf(itemId, made.id);
-      await call("POST", `${drive}/items/${encodeURIComponent(itemId)}/permissions/${encodeURIComponent(made.id)}/grant`, { recipients: [{ email: a.recipient }], roles: ["read"] });
-      return { ref, address: made.link.webUrl };
+      return { ref: refOf(itemId, made.id), address: made.link.webUrl };
+    },
+    async grant(ref, recipient) {
+      const { item, perm } = split(ref);
+      await call("POST", `${drive}/items/${encodeURIComponent(item)}/permissions/${encodeURIComponent(perm)}/grant`, { recipients: [{ email: recipient }], roles: ["read"] });
+    },
+    async list(itemId) {
+      const r = (await call("GET", `${drive}/items/${encodeURIComponent(itemId)}/permissions`)) as { value?: { id?: string; link?: unknown }[] } | null;
+      return (r?.value ?? []).filter((p) => p.id && p.link).map((p) => refOf(itemId, p.id!));
     },
     async inspect(ref) {
       const { item, perm } = split(ref);
       let p: Record<string, unknown> | null = null;
       try { p = await call("GET", `${drive}/items/${encodeURIComponent(item)}/permissions/${encodeURIComponent(perm)}`); } catch (e) { if (e instanceof CloudError && e.kind === "not_found") p = null; else throw e; }
       if (!p) return { exists: false, recipients: [], expiresAt: null, roles: [], anonymous: false, organisationWide: false };
-      const link = (p.link ?? {}) as { scope?: string };
+      const link = (p.link ?? {}) as { scope?: string; webUrl?: string };
       const who = ((p.grantedToIdentitiesV2 ?? []) as { user?: { email?: string }; siteUser?: { email?: string } }[]).map((x) => x.user?.email ?? x.siteUser?.email ?? "").filter(Boolean);
-      return { exists: true, recipients: who, expiresAt: (p.expirationDateTime as string | undefined) ?? null, roles: (p.roles as string[] | undefined) ?? [], anonymous: link.scope === "anonymous", organisationWide: link.scope === "organization" };
+      return { exists: true, recipients: who, expiresAt: (p.expirationDateTime as string | undefined) ?? null, roles: (p.roles as string[] | undefined) ?? [], anonymous: link.scope === "anonymous", organisationWide: link.scope === "organization", address: (link as { webUrl?: string }).webUrl ?? null };
     },
     async revoke(ref) { const { item, perm } = split(ref); await call("DELETE", `${drive}/items/${encodeURIComponent(item)}/permissions/${encodeURIComponent(perm)}`); },
   };

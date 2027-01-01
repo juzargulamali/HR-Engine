@@ -268,6 +268,30 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
     await admin(`update proj_project_members set removed_at = now() where project_id = '${P}' and user_id = '${U.tech}'`);
   });
 
+  it("D5: an overnight activity lasts to its real end time, and reopening a project never revives a withdrawn or expired selection", async () => {
+    const a = await cloud("overnight.pdf"); const w = await cloud("withdrawn.pdf");
+    await admin(`update proj_plan_items set start_date = null, end_date = null, starts_at = now() - interval '2 hours', ends_at = now() + interval '10 hours', tz = 'Asia/Dubai' where id = '${ACT}'`);
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${w}']::uuid[])`);
+    const opens = (f: string) => call(U.tech, `proj_site_file_open('${f}')`).then(() => true, () => false);
+    expect(await opens(a)).toBe(true);
+    const mine = await call<Row[]>(U.tech, "proj_my_site_files()");
+    expect(mine.every((r) => new Date(r.expires_at).getTime() <= Date.now() + 10.5 * 3600_000)).toBe(true);        // the list shows when access ends: the real end, not the date
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`);                                    // withdraws w
+    expect(await opens(w)).toBe(false);
+    await admin(`update proj_projects set status = 'completed' where id = '${P}'`);
+    await admin(`update proj_projects set status = 'in_progress' where id = '${P}'`);                              // reopened
+    expect(await opens(w)).toBe(false);                                                                             // the withdrawn one did not come back
+    await admin(`update proj_plan_items set ends_at = now() - interval '1 minute' where id = '${ACT}'`);
+    expect(await opens(a)).toBe(false);                                                                             // the overnight end passed
+    await admin(`update proj_plan_items set ends_at = now() + interval '5 hours' where id = '${ACT}'`);
+    await admin(`update proj_site_file_grants set expires_at = now() - interval '1 minute' where file_id = '${a}' and withdrawn_at is null`);
+    await admin(`update proj_projects set status = 'completed' where id = '${P}'`);
+    await admin(`update proj_projects set status = 'in_progress' where id = '${P}'`);
+    expect(await opens(a)).toBe(false);                                                                             // an expired selection is not revived by reopening either
+    await call(U.pm, `proj_site_file_select('${CREW}', '{}'::uuid[])`);
+    await admin(`update proj_plan_items set start_date = '${day(0)}', end_date = '${day(2)}', starts_at = null, ends_at = null, tz = null where id = '${ACT}'`);
+  });
+
   // ---- D8 ----
   it("D8: a completed project keeps reads, takes no new file, link, removal, restore, assignee or selection, and reopening restores the rules (removed people stay removed)", async () => {
     const f = await cloud("before-completion.pdf"); const gone = await cloud("removed-before.pdf");
@@ -314,11 +338,17 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
     // a repeat with the same key (a lost answer) is the same share, never a second one
     expect(await begin(U.pm, f, "client@example.test", "key-ffffffff")).toMatchObject({ repeat: true, share_id: first.share_id });
     await expect(begin(U.pm, f, "someone-else@example.test", "key-ffffffff")).rejects.toThrow(/used for something else/);
+    // the link is recorded the moment it exists: a lost answer afterwards leaves a tracked share on the revoke list, and only the issuer can record it
+    await expect(svc(U.member, `proj_file_share_note_ref('${U.member}', '${first.share_id}', 'copy-9|perm-9')`)).resolves.toBeDefined();
+    expect((await admin<Row>(`select provider_ref, revoke_pending from proj_file_shares where id = '${first.share_id}'`))[0]).toMatchObject({ provider_ref: null, revoke_pending: false });      // a different person changed nothing
+    await svc(U.pm, `proj_file_share_note_ref('${U.pm}', '${first.share_id}', 'copy-9|perm-9')`);
+    expect((await svc<Row[]>(U.pm, `proj_file_shares_to_revoke('${U.pm}')`)).map((r) => r.share_id)).toContain(first.share_id);
     // success is recorded only when the provider proved binding, expiry and revocation
     const weak = await begin(U.sales, f, "weak@example.test", "key-gggggggg");
     expect(await svc<Row>(U.sales, `proj_file_share_confirm('${U.sales}', '${weak.share_id}', 'opaque-1', true, false, true)`)).toMatchObject({ outcome: "failed" });
     expect((await admin<Row>(`select status, failure_reason, revoke_pending from proj_file_shares where id = '${weak.share_id}'`))[0]).toMatchObject({ status: "failed", failure_reason: "expiry_not_enforced", revoke_pending: true });
     expect(await svc<Row>(U.pm, `proj_file_share_confirm('${U.pm}', '${first.share_id}', 'opaque-2', true, true, true)`)).toMatchObject({ outcome: "active" });
+    expect((await svc<Row[]>(U.pm, `proj_file_shares_to_revoke('${U.pm}')`)).map((r) => r.share_id)).not.toContain(first.share_id);      // confirmed: nothing left to revoke
     const shown = await call<Row[]>(U.pm, `proj_file_shares_list('${f}')`);
     expect(shown.find((s) => s.share_id === first.share_id)).toMatchObject({ state: "active", recipient: "client@example.test" });
     await expect(call(U.member, `proj_file_shares_list('${f}')`)).rejects.toThrow(/Not allowed/);

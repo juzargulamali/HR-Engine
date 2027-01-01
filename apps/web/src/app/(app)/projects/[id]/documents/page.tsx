@@ -22,6 +22,7 @@ import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 import { AddFileForms, OpenFileButton, RemoveFileButton } from "./file-forms";
 import { FileGovernancePanel } from "./file-governance";
+import { FileSharePanel } from "./file-share";
 import { IssueTimelineForm, RecordAcceptedForm, RecordSentForm } from "./plan-forms";
 import { ClientTimelinePicker, type PickerRow } from "./client-timeline-picker";
 import { ClientTimelineTaskPicker, type TaskPickRow } from "./client-timeline-task-picker";
@@ -96,6 +97,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
       <SalesInputsPanel projectId={id} isPm={view.project.pm_user_id === ctx.userId} retryHref={`/projects/${id}/documents`} />
       <div className="space-y-4 empty:hidden"><Fm1JobFolderSlot kind="project" scopeId={id} /><Fm2ProjectFiles projectId={id} people={view.people.map((p) => ({ id: p.user_id, name: p.full_name ?? "Unnamed" }))} files={files.filter((f) => f.id).map((f) => ({ id: f.id, name: f.label || f.original_name || "File" }))} /></div>
       {view.canManage ? <FileGovernancePanel projectId={id} finished={finished} /> : null}
+      <FileSharePanel projectId={id} finished={finished} />
       <Panel title="Project files" description="Private to this project's members and founders. Not part of the client timeline."
         hint={<>Files are checked before they become available, and every download re-checks that you still have access. Restricted files are visible to the Project Manager only. Commercial documents belong in Sales &amp; CRM, not here.</>}>
         {filesFailed ? (
