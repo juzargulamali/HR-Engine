@@ -57,9 +57,12 @@ begin
   if not found then raise exception 'Assignment not found' using errcode = 'P0002'; end if;
   v := proj_lock_project(c.project_id);
   if not proj_can_manage(v.id) then raise exception 'Only the Project Manager can choose the files for a site assignment' using errcode = '42501'; end if;
-  perform proj_require_open_project(v);
   select * into i from proj_plan_items where id = c.plan_item_id;
   v_ids := coalesce((select array_agg(distinct x) from unnest(coalesce(p_file_ids, '{}'::uuid[])) x), '{}'::uuid[]);
+  -- D8: choosing MORE files is a write and needs an open project; narrowing the choice (withdrawing access) is always allowed.
+  if v.status in ('completed', 'archived') and exists (select 1 from unnest(v_ids) x where not exists (select 1 from proj_site_file_grants g where g.crew_id = c.id and g.file_id = x and g.withdrawn_at is null)) then
+    raise exception 'A completed project is read-only. Reopen it first' using errcode = '23514';
+  end if;
   if coalesce(array_length(v_ids, 1), 0) > 20 then raise exception 'Choose at most 20 files for one assignment' using errcode = '22023'; end if;
   if proj_dp_active_member(v.id, c.user_id) then raise exception 'This person is on the project team and already has the project''s files' using errcode = '22023'; end if;
   v_end := case when proj_activity_range(i.id) is null then null else upper(proj_activity_range(i.id)) end;

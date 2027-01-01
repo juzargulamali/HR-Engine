@@ -79,9 +79,9 @@ begin
   perform proj_require_user();
   v := proj_lock_project(p_project);
   if not proj_can_manage(v.id) then raise exception 'Only the Project Manager can change who works on these files' using errcode = '42501'; end if;
-  perform proj_require_open_project(v);
   if p_active is null then raise exception 'Say whether to add or remove the person' using errcode = '22023'; end if;
   if p_active then
+    perform proj_require_open_project(v);                       -- adding is a write (D8); STOPPING someone's access is always allowed, even on a completed project
     if not proj_file_person_eligible(p_user) then raise exception 'That person is not an active employee with an active sign-in' using errcode = '22023'; end if;
     select * into a from proj_file_assignees where project_id = v.id and user_id = p_user and removed_at is null;
     if found then return jsonb_build_object('outcome', 'unchanged'); end if;
@@ -127,6 +127,47 @@ begin
        and not exists (select 1 from proj_file_assignees a where a.project_id = p_project and a.user_id = e.user_id and a.removed_at is null)
      order by 2 limit 20;
 end $$;
+
+-- Restated from 20270124000700 with ONE change (marked): for a PROJECT, the pilot listing of the person is also met by an active file assignment. The company switch, the record list and the
+-- eligibility of the person still apply. Without this an assignee of another company could be added but never reach a file, because only the project's own company is listed in the pilot.
+create or replace function file_pilot_allows(p_company uuid, p_user uuid, p_kind text, p_scope uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select p_user is not null and file_pilot_scope_active(p_company, p_kind, p_scope)
+     and (exists (select 1 from file_pilot_participants p where p.company_id = p_company and p.user_id = p_user and p.removed_at is null)
+          or (p_kind = 'project' and proj_file_assignee_active(p_scope, p_user)));                      -- CHANGED (row 132, D4)
+$$;
+revoke all on function file_pilot_allows(uuid, uuid, text, uuid) from public, anon, authenticated;
+
+-- What the server needs to prepare a file action for an assignee who cannot read the project itself: the company, the reference and the year, and nothing else. Only for the caller's own
+-- active assignment.
+create or replace function proj_file_scope(p_project uuid)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare pr proj_projects;
+begin
+  perform proj_require_user();
+  if not proj_file_assignee_active(p_project, auth.uid()) then return null; end if;
+  select * into pr from proj_projects where id = p_project;
+  if not found then return null; end if;
+  return jsonb_build_object('company_id', pr.company_id, 'reference', pr.reference, 'created_at', pr.created_at);
+end $$;
+
+-- The caller's own "files shared with me": projects where they are an active file assignee, with the live ordinary files. Name and reference of the project, and per file its name, size and date:
+-- no task, budget, client, chat or team. A person on the project's team (who has the whole project) is not listed here.
+create or replace function proj_my_file_projects()
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  perform proj_require_user();
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+        'project_id', p.id, 'name', p.name, 'reference', p.reference, 'finished', p.status in ('completed', 'archived'),
+        'files', coalesce((select jsonb_agg(jsonb_build_object('file_id', f.id, 'name', f.original_name, 'size', f.size_bytes, 'added_at', f.created_at) order by f.created_at desc)
+                             from proj_files f where f.project_id = p.id and f.kind = 'cloud' and f.deleted_at is null and not f.restricted and f.purpose = 'document'), '[]'::jsonb)) order by p.name)
+      from proj_projects p where proj_file_assignee_active(p.id, auth.uid())
+       and not proj_dp_active_member(p.id, auth.uid())), '[]'::jsonb);
+end $$;
+revoke all on function proj_file_scope(uuid), proj_my_file_projects() from public, anon;
+grant execute on function proj_file_scope(uuid), proj_my_file_projects() to authenticated;
 
 -- Restated from 20270124000500 with ONE change (marked): the caller's own company access is also met by an active file assignment on a project of that company. This is the narrow answer to the
 -- same-company eligibility rule for FILES ONLY: it grants no Projects or Sales access, no project role and no directory. The pilot listing, the company switch and the record list still apply.
@@ -201,17 +242,7 @@ declare v_status text;
 begin
   if auth.uid() is null then return new; end if;
   select status into v_status from proj_projects where id = new.project_id;
-  if v_status in ('completed', 'archived') then
-    -- ONE narrow exception that keeps an earlier, tested behaviour (fm_qa3_core R1 to R5, fm_qa2 B7): while the move of the job folder to Completed is still waiting for its review, a person who
-    -- may already add files to the project may still attach a Microsoft file, and the review then starts again (the completion gate sees the new file). Only a Microsoft file, only for that pending move.
-    -- Everything else stays frozen. This is a named deviation from D8 for the owner to confirm (docs: module reference, "Gaps and owner decisions").
-    if v_status = 'completed' and coalesce(to_jsonb(new)->>'kind', '') = 'cloud' and exists (
-         select 1 from fm1_transitions t join fm1_job_containers c on c.id = t.container_id
-          where c.project_id = new.project_id and t.kind = 'to_completed' and t.state in ('planned', 'confirmed', 'needs_review')) then
-      return new;
-    end if;
-    raise exception 'A completed project is read-only. Reopen it first' using errcode = '23514';
-  end if;
+  if v_status in ('completed', 'archived') then raise exception 'A completed project is read-only. Reopen it first' using errcode = '23514'; end if;
   return new;
 end;
 $$;

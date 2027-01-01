@@ -950,3 +950,61 @@ export async function getSubmittedCopyAddress(projectId: string, outputVersionId
   if (!o2.ok) return { ok: false, state: o2.state === "changed" ? "changed" : o2.state, message: o2.state === "changed" ? "The protected copy is no longer exactly what was recorded, so it was not opened." : o2.message };
   return { ok: true, address: o2.address, expiresAt: o2.expiresAt, name: o2.item.name, sizeBytes: o2.item.size, notice: TEMP_ADDRESS_NOTICE };
 }
+
+
+// ---------------------------------------------------------------------------------------------------------------- files for a colleague who has the project's FILES only (D4)
+export type ProjectFolderFile = { id: string; name: string; sizeBytes: number; versionId: string; recorded: boolean };
+/** READ ONLY, on demand: the files in the project's working folder right now, each marked when it is already in the project's file list. Nothing is created. Needs read authority on the project's files. */
+export async function listProjectFolderFiles(projectId: string): Promise<{ ok: boolean; message: string; files?: ProjectFolderFile[]; incomplete?: boolean }> {
+  if (!uuid.safeParse(projectId).success) return { ok: false, message: "Missing project." };
+  const client = await db();
+  const g = await gate(client, "project", projectId, { need: "read", requireWorkspace: true });
+  if ("stop" in g) return g.stop;
+  const ws = g.ws!;
+  const moved = await verifyWorkspaceRoot(g.rt.deps, ws); if (moved) return { ok: false, message: moved };
+  try {
+    const found: CloudItem[] = []; const queue: { id: string; depth: number }[] = [{ id: ws.rootItemId, depth: 0 }]; let pages = 0; let incomplete = false;
+    while (queue.length && !incomplete) {
+      const { id, depth } = queue.shift()!; let cursor: string | null = null;
+      do {
+        if (pages++ >= 10) { incomplete = true; break; }
+        const pg = await g.rt.deps.port.listChildren(id, cursor);
+        for (const it of pg.items) { if (it.isShortcut || it.driveId !== ws.driveRef) continue; if (it.isFolder) { if (depth < 2) queue.push({ id: it.id, depth: depth + 1 }); else incomplete = true; } else found.push(it); }
+        cursor = pg.nextCursor;
+      } while (cursor);
+    }
+    const usable = found.filter((i) => ATTACH_EXT.test(i.name) && i.versionId && i.size > 0).slice(0, 100);
+    const rows = usable.length ? await client.from("proj_files").select("cloud_item_id, cloud_revision").eq("project_id", projectId).eq("kind", "cloud").is("deleted_at", null).in("cloud_item_id", usable.map((i) => i.id)) : { data: [], error: null };
+    const have = rows.error ? null : new Set(((rows.data ?? []) as { cloud_item_id: string; cloud_revision: string }[]).map((r) => `${r.cloud_item_id}|${r.cloud_revision}`));
+    return { ok: true, message: have ? "" : "Which of these are already in the project's list could not be read.", incomplete,
+      files: usable.map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId!, recorded: have ? have.has(`${i.id}|${i.versionId}`) : false })) };
+  } catch (e) { return { ok: false, message: `The folder could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
+}
+
+/**
+ * Adds ONE file of the project's working folder to the project's file list, as the exact revision the person saw. The database decides who may add (`proj_cloud_file_record`: a team member, or an active file
+ * colleague while the project is open). A changed file is refused: choose it again from a fresh list. A completed project takes no new file.
+ */
+export async function recordProjectFile(input: { projectId: string; itemId: string; versionId: string }): Promise<{ ok: boolean; message: string; fileId?: string }> {
+  const p = z.object({ projectId: uuid, itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200) }).safeParse(input);
+  if (!p.success) return { ok: false, message: "Choose the file." };
+  const client = await db();
+  const g = await gate(client, "project", p.data.projectId, { need: "read", requireWorkspace: true });
+  if ("stop" in g) return g.stop;
+  const ws = g.ws!; const adm = admin();
+  if (!adm) return { ok: false, message: "The trusted server connection is not configured. Nothing was recorded." };
+  const moved = await verifyWorkspaceRoot(g.rt.deps, ws); if (moved) return { ok: false, message: moved };
+  try {
+    const it = await g.rt.deps.port.getItem(p.data.itemId);
+    if (!it || it.isFolder || it.isShortcut || it.driveId !== ws.driveRef || !(await isUnderRoot(g.rt.deps, it, ws.rootItemId))) return { ok: false, message: "That item is not a file in this project's working folder, so it was not recorded." };
+    if (!validateMicrosoftFileName(it.name).ok) return { ok: false, message: "That kind of file cannot be used here. Ask the owner to add this type if it is needed." };
+    if (!it.versionId || !it.etag) return { ok: false, message: "Microsoft has not reported the file's revision yet. Wait a moment and try again." };
+    if (it.versionId !== p.data.versionId) return { ok: false, message: "This file changed since the list was shown. Choose it again from the current list." };
+    if (it.size < 1) return { ok: false, message: "This file is empty, so it was not recorded." };
+    const { data: auth } = await client.auth.getUser();
+    const rec = await adm.rpc("proj_cloud_file_record", { p_actor: auth.user?.id ?? "", p_workspace: ws.id, p_item: it.id, p_revision: it.versionId, p_etag: it.etag, p_name: it.name, p_size: it.size, p_mime: null, p_origin: "selected", p_label: null, p_ctag: it.contentTag });
+    if (rec.error || !rec.data) return { ok: false, message: plainMessage(rec.error?.message?.replace(/^.*?:\s*/, ""), "The file could not be recorded.") };
+    revalidatePath(`/projects/${p.data.projectId}`); revalidatePath("/");
+    return { ok: true, message: "The file is added.", fileId: String(rec.data) };
+  } catch (e) { return { ok: false, message: `The file could not be checked (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was recorded. Try again.` }; }
+}

@@ -27,6 +27,7 @@ import { DeliveryWeekCard } from "@/components/my-day/delivery-week";
 import { HrAttention, HrStatCards, TeamDistribution } from "@/components/my-day/hr-section";
 import { MyWorkToday } from "@/components/my-day/my-work-today";
 import { SiteAssignmentsCard } from "@/components/my-day/site-assignments-card";
+import { SharedFilesCard } from "@/components/my-day/shared-files-card";
 import { loadSiteAssignments, loadSiteChanges } from "@/lib/my-day/site-assignments";
 import { NextDispatch } from "@/components/my-day/next-dispatch";
 import { PeopleToday } from "@/components/my-day/people-today";
@@ -449,6 +450,7 @@ export default async function DashboardPage() {
         <div data-myday-region="now" className="flex min-w-0 flex-col gap-[var(--os-gap)]">
           <div className="min-w-0"><DecisionsCard attention={attention} other={alsoOpen} waiting={waitingItems} showHeadline={false} featuredFirst /></div>
           <div className="min-w-0 empty:hidden"><SiteAssignmentsCard rows={siteAssignments} changes={siteChanges} /></div>
+          <div className="min-w-0 empty:hidden"><SharedFilesCard /></div>
           {equipment !== null ? <div className="min-w-0"><NextDispatch equipment={equipment} /></div> : null}
         </div>
         <div data-myday-region="work" className="flex min-w-0 flex-col gap-[var(--os-gap)]">

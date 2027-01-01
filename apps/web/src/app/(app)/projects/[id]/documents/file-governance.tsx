@@ -19,8 +19,7 @@ export async function FileGovernancePanel({ projectId, finished }: { projectId: 
       <Panel title="Colleagues working on files" description="Anyone you add can open and add working files for this project, whatever their company. It gives no other access to the project."
         hint={<>They stop being able to open files as soon as you stop them, when they leave the company, or when their account is deactivated. Site-only technicians are handled from the assignment, not here.</>}>
         {assignees.error ? <LoadError what="the people working on files" retryHref={`/projects/${projectId}/documents`} note="This is not an empty list." />
-          : finished ? <Muted>This project is finished. No one can be added.</Muted>
-          : <AssigneeControls projectId={projectId} assigned={assigned} />}
+          : <AssigneeControls projectId={projectId} assigned={assigned} canAdd={!finished} />}
       </Panel>
       <Panel title="Removed files" description="Only you can remove or restore files. A removed file is kept and can come back while the project is open.">
         {removed.error !== null ? <LoadError what="the removed files" retryHref={`/projects/${projectId}/documents`} note="This is not an empty list." />

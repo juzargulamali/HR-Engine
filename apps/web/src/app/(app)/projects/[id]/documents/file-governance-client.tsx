@@ -26,7 +26,7 @@ export function RestoreFileButton({ projectId, fileId, label }: { projectId: str
 }
 
 /** Add or stop a colleague (any company) working on this project's files. Files only: it gives no access to the rest of the project. The colleague is found by name; the list shows a name and a company. */
-export function AssigneeControls({ projectId, assigned }: { projectId: string; assigned: { id: string; name: string; eligible: boolean }[] }) {
+export function AssigneeControls({ projectId, assigned, canAdd = true }: { projectId: string; assigned: { id: string; name: string; eligible: boolean }[]; canAdd?: boolean }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Colleague[] | null>(null);
@@ -58,12 +58,13 @@ export function AssigneeControls({ projectId, assigned }: { projectId: string; a
           ))}
         </ul>
       )}
-      <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void search(); }}>
+      {canAdd ? null : <p role="status" className="text-sm text-muted-foreground">This project is finished. No one can be added, but anyone listed can still be stopped.</p>}
+      {canAdd ? <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void search(); }}>
         <label className="grid gap-1 text-sm"><span>Add a colleague</span>
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Type at least two letters of a name" maxLength={60} disabled={busy} />
         </label>
         <Button type="submit" size="sm" variant="outline" disabled={busy || query.trim().length < 2}>{busy ? "Searching…" : "Find"}</Button>
-      </form>
+      </form> : null}
       {found === null ? null : found.length === 0 ? <p role="status" className="text-sm text-muted-foreground">No active colleague matches that name.</p> : (
         <ul className="divide-y divide-border rounded-md border border-border">
           {found.map((p) => (

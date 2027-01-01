@@ -147,7 +147,15 @@ describe("QA2 B: the completion gate counts required evidence, never clears on a
   const gate = () => w.call<Row>(w.U.pm, `fm2_completion_gate('${P}')`);
   const item = async (cat: string, stage: string, label: string, extra = "") => (await w.admin<{ id: string }>(`insert into fm2_items (company_id, scope_kind, scope_id, category, label, stage, created_by${extra ? ", " + extra.split("|")[0] : ""}) values ('${w.CO}', 'project', '${P}', '${cat}', '${label}', '${stage}', '${w.U.pm}'${extra ? ", " + extra.split("|")[1] : ""}) returning id`))[0]!.id;
   const clean = () => w.admin(`delete from fm2_file_checks where item_id in (select id from fm2_items where scope_id = '${P}'); delete from fm2_items where scope_id = '${P}'`);
-  const cloudFile = async (itemId: string, rev = "r1") => w.srv<string>(`proj_cloud_file_record('${w.U.eng}', '${WSP}', '${itemId}', '${rev}', 'etag', 'f-${itemId}.mp4', 1000, 'video/mp4', 'selected')`);
+  // D8: attached BEFORE completion (the project is opened for this one step and completed again); a completed project takes no new file.
+  const cloudFile = async (itemId: string, rev = "r1") => {
+    const P = (await w.admin(`select w.scope_id as p from file_workspaces w where w.id = '${WSP}' and w.scope_kind = 'project'`))[0]?.p as string | undefined;
+    const was = P ? ((await w.admin(`select status from proj_projects where id = '${P}'`))[0]?.status as string) : "";
+    if (P && was === "completed") await w.admin(`update proj_projects set status = 'in_progress' where id = '${P}'`);
+    const f = await w.srv<string>(`proj_cloud_file_record('${w.U.eng}', '${WSP}', '${itemId}', '${rev}', 'etag', 'f-${itemId}.mp4', 1000, 'video/mp4', 'selected')`);
+    if (P && was === "completed") await w.admin(`update proj_projects set status = 'completed' where id = '${P}'`);
+    return f;
+  };
   const attach = async (it: string, file: string) => w.admin(`update fm2_items set proj_file_id = '${file}' where id = '${it}'`);
   const observe = (itemId: string, version: string | null, state = "matched", at = "now() + interval '1 minute'") => w.admin(`insert into file_item_refs (workspace_id, drive_item_id, purpose, observed_name, observed_version, state, recorded_by, observed_at) values ('${WSP}', '${itemId}', 'working_file', 'v.mp4', ${version ? `'${version}'` : "null"}, '${state}', '${w.U.eng}', ${at})
       on conflict (workspace_id, drive_item_id) do update set observed_version = excluded.observed_version, state = excluded.state, observed_at = excluded.observed_at`);

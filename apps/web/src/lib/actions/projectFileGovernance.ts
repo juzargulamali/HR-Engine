@@ -143,3 +143,24 @@ export async function shareProjectFile(projectId: string, fileId: string, recipi
   if (allowed.error || allowed.data !== true) return { error: SHARE_MESSAGES.off };
   return { error: SHARE_MESSAGES.notEnforced };
 }
+
+
+export type SiteFileChoice = { crewId: string; userId: string; files: { id: string; name: string; selected: boolean; expiresAt: string | null }[] };
+/** D5: for ONE site activity, each site-only crew member with the project's ordinary working files and which of them are picked for that person now, with when access ends. Manager only (the database decides). */
+export async function getSiteFileChoices(projectId: string, activityId: string, userIds: string[]): Promise<R<{ people: SiteFileChoice[] }>> {
+  if (!uuid.safeParse(projectId).success || !uuid.safeParse(activityId).success || userIds.length === 0 || userIds.length > 20 || !userIds.every((u) => uuid.safeParse(u).success)) return { error: "Missing assignment." };
+  const client = await db();
+  const [crew, files] = await Promise.all([
+    client.from("proj_site_crew").select("id, user_id").eq("project_id", projectId).eq("plan_item_id", activityId).in("user_id", userIds),
+    client.from("proj_files").select("id, original_name").eq("project_id", projectId).eq("kind", "cloud").eq("purpose", "document").is("deleted_at", null).order("original_name").limit(200),
+  ]);
+  if (crew.error || files.error) return { error: "The files could not be loaded. Nothing was changed. Try again." };
+  const people: SiteFileChoice[] = [];
+  for (const c of (crew.data ?? []) as { id: string; user_id: string }[]) {
+    const sel = await client.rpc("proj_site_file_selection", { p_crew: c.id });
+    if (sel.error) return { error: "The files could not be loaded. Nothing was changed. Try again." };
+    const picked = new Map(((sel.data ?? []) as { file_id: string; expires_at: string }[]).map((x) => [x.file_id, x.expires_at]));
+    people.push({ crewId: c.id, userId: c.user_id, files: ((files.data ?? []) as { id: string; original_name: string }[]).map((f) => ({ id: f.id, name: f.original_name, selected: picked.has(f.id), expiresAt: picked.get(f.id) ?? null })) });
+  }
+  return { error: null, people };
+}

@@ -7,7 +7,7 @@ import { RlsTestDatabase } from "../src/harness";
 
 const id = () => randomUUID();
 const CO = { a: id(), b: id() };
-const U = { pm: id(), member: id(), other: id(), tech: id(), stranger: id(), sales: id() };
+const U = { pm: id(), member: id(), other: id(), tech: id(), stranger: id(), sales: id(), founder: id() };
 const SQL_USERS = Object.entries(U).map(([k, v]) => `('${v}', '${k}@m365gov.ae')`).join(", ");
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const day = (n: number) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -33,7 +33,7 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO.a}', 'Fictional UAE', 'AE', 'AED'), ('${CO.b}', 'Fictional Poland', 'AE', 'AED');
       insert into auth.users (id, email) values ${SQL_USERS};
       insert into proj_company_settings (company_id, reference_code) values ('${CO.a}', 'UAE'), ('${CO.b}', 'POL');
-      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U.pm}', '${CO.a}', '{}'), ('${U.member}', '${CO.a}', '{}'), ('${U.other}', '${CO.a}', '{}'), ('${U.sales}', '${CO.a}', '{}');
+      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U.pm}', '${CO.a}', '{}'), ('${U.member}', '${CO.a}', '{}'), ('${U.other}', '${CO.a}', '{}'), ('${U.sales}', '${CO.a}', '{}'), ('${U.founder}', '${CO.a}', '{founder}');
       insert into employees (user_id, employee_number, company_id, country_code, first_name, last_name, hire_date) values
         ('${U.tech}', 'EMP-971', '${CO.a}', 'AE', 'Fictional', 'Tech', '2024-01-01'), ('${U.other}', 'EMP-972', '${CO.a}', 'AE', 'Fictional', 'Other', '2024-01-01'),
         ('${U.stranger}', 'EMP-973', '${CO.b}', 'AE', 'Fictional', 'Stranger', '2024-01-01'), ('${U.sales}', 'EMP-974', '${CO.a}', 'AE', 'Fictional', 'Sales', '2024-01-01');
@@ -77,7 +77,7 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
   it("D4: the assignee can record and open a working file (not restricted ones), and not add a link or a private file", async () => {
     const f = await cloud("plan-b.pdf");
     await admin(`insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref, cloud_files_enabled) values ('${CO.a}', true, 't', 's', 'd', true) on conflict (company_id) do update set microsoft_enabled = true, cloud_files_enabled = true, tenant_ref = 't', site_ref = 's', library_ref = 'd'`);
-    await admin(`insert into file_pilot_participants (company_id, user_id) values ('${CO.a}', '${U.stranger}'), ('${CO.a}', '${U.pm}'), ('${CO.a}', '${U.member}') on conflict do nothing;
+    await admin(`insert into file_pilot_participants (company_id, user_id) values ('${CO.a}', '${U.pm}'), ('${CO.a}', '${U.member}') on conflict do nothing;      -- the assignee is NOT on the pilot roster
                  insert into file_pilot_scopes (company_id, scope_kind, scope_id) values ('${CO.a}', 'project', '${P}') on conflict do nothing`);
     expect(await call<Row>(U.stranger, `proj_cloud_file_open('${f}')`)).toMatchObject({ file_id: f, revision: expect.stringContaining("rev") });
     await expect(call(U.stranger, `proj_add_link('${P}', 'x', 'https://example.test/x', 'other')`)).rejects.toThrow();
@@ -98,6 +98,58 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
     expect(await visible(U.stranger, f)).toBe(false);
     await admin(`update profiles set is_active = true where id = '${U.stranger}'`);
     await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', false)`);
+  });
+
+  // ---- D4 journey: what the assigned colleague can actually do ----
+  it("D4 journey: an assignee who is NOT on the pilot list and cannot read the project finds, opens, adds, saves again and renames an ordinary file, and stops when removed", async () => {
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`);
+    const f = await cloud("journey-a.pdf");
+    // find: the entry lists the project by name and reference and its ordinary live files only
+    const mine = await call<Row[]>(U.stranger, "proj_my_file_projects()");
+    expect(mine).toHaveLength(1); expect(mine[0]).toMatchObject({ project_id: P, name: "Fictional Governance Job", finished: false });
+    expect(mine[0]!.files.map((x: Row) => x.name)).toContain("journey-a.pdf");
+    expect(Object.keys(mine[0]!).sort()).toEqual(["files", "finished", "name", "project_id", "reference"]);                      // nothing else of the project
+    expect(await call<Row>(U.stranger, `proj_file_scope('${P}')`)).toMatchObject({ company_id: CO.a });
+    expect(await call<string>(U.stranger, `file_folder_authority('project', '${P}', null)`)).toBe("read");                        // without the pilot list
+    expect(await call<boolean>(U.stranger, `file_cloud_enabled('project', '${P}')`)).toBe(true);
+    // open: the ordinary file yes. Protected copies and submissions are read only through project-details access, which an assignee never has (proved above: proj_can_view_details is false).
+    expect(await call<Row>(U.stranger, `proj_cloud_file_open('${f}')`)).toMatchObject({ file_id: f });
+    await expect(call(U.stranger, `proj_protected_copy_get('${id()}')`)).rejects.toThrow(/Not allowed/);
+    // add: a file saved in the folder is recorded as the colleague; a second, changed save is a new revision; a rename keeps one reference
+    const rec = (item: string, rev: string, etag: string, name: string) => svc<string>(U.stranger, `proj_cloud_file_record('${U.stranger}', '${WS}', '${item}', '${rev}', '${etag}', '${name}', 20, null, 'selected', null, null)`);
+    const a1 = await rec("item-colleague", "c1", "e1", "colleague.pdf");
+    expect(await visible(U.stranger, a1)).toBe(true);
+    expect(await rec("item-colleague", "c1", "e1", "colleague.pdf")).toBe(a1);                                                    // repeat: same reference
+    const a2 = await rec("item-colleague", "c2", "e2", "colleague.pdf");                                                          // saved again in Microsoft: its own revision
+    expect(a2).not.toBe(a1);
+    expect((await call<Row[]>(U.stranger, "proj_my_file_projects()"))[0]!.files.map((x: Row) => x.name)).toContain("colleague.pdf");
+    // the colleague cannot remove, restore, share, or change who works on files, or record into a restricted slot
+    await expect(call(U.stranger, `proj_remove_file('${a1}')`)).rejects.toThrow(/Only the Project Manager|not found/);
+    await expect(call(U.stranger, `proj_file_assignee_set('${P}', '${U.other}', true)`)).rejects.toThrow(/Only the Project Manager|not found/);
+    await expect(call(U.stranger, `proj_file_assignees_list('${P}')`)).rejects.toThrow(/Not allowed/);
+    // stopped: everything ends at the next request, including an open page (same calls as a stale tab would make)
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', false)`);
+    expect(await call<Row[]>(U.stranger, "proj_my_file_projects()")).toEqual([]);
+    expect(await call(U.stranger, `proj_file_scope('${P}')`)).toBeNull();
+    await expect(call(U.stranger, `proj_cloud_file_open('${a1}')`)).rejects.toThrow(/Not allowed/);
+    await expect(rec("item-colleague", "c3", "e3", "colleague.pdf")).rejects.toThrow(/Not allowed|switched off/);
+  });
+
+  it("D4 journey: the existing member, a site-only person and an unrelated person are separate cases, and a founder can manage files and folders", async () => {
+    // the team member has the whole project, so the colleague entry does not list it for them
+    expect(await call<Row[]>(U.member, "proj_my_file_projects()")).toEqual([]);
+    // a site-only technician: no file entry, no scope, no authority
+    for (const u of [U.tech, U.other]) {
+      expect(await call<Row[]>(u, "proj_my_file_projects()")).toEqual([]);
+      expect(await call(u, `proj_file_scope('${P}')`)).toBeNull();
+      expect(await call(u, `file_folder_authority('project', '${P}', null)`)).toBeNull();
+    }
+    // a founder (an administrator of the company) removes a file and reads the history of the colleagues
+    const f = await cloud("founder-target.pdf");
+    await call(U.founder, `proj_remove_file('${f}')`);
+    expect(await live(f)).toBe(false);
+    expect(await svc<Row>(U.founder, `proj_file_restore('${U.founder}', '${f}', 'present')`)).toMatchObject({ outcome: "restored" });
+    expect(await live(f)).toBe(true);
   });
 
   // ---- D6 + D9 ----
@@ -222,16 +274,25 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
     await call(U.pm, `proj_remove_file('${gone}')`);
     await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`);
     await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', false)`);
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`);                                    // added while open: one to stop later, frozen
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${f}']::uuid[])`);
     await admin(`update proj_projects set status = 'completed' where id = '${P}'`);
     expect(await visible(U.member, f)).toBe(true);                                                              // view and download stay
+    expect(await visible(U.stranger, f)).toBe(true);                                                            // and so do they for the colleague
     await expect(cloud("new-after.pdf").then(() => db.asUserCommit(U.member, (q) => q(`insert into proj_files (project_id, kind, purpose, original_name, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_origin) values ('${P}', 'cloud', 'document', 'late.pdf', '${U.member}', '${WS}', 'late', 'late', 'late', 'selected')`)))).rejects.toThrow();
     await expect(call(U.pm, `proj_remove_file('${f}')`)).rejects.toThrow(/read-only/);
     await expect(svc(U.pm, `proj_file_restore('${U.pm}', '${gone}', 'present')`)).rejects.toThrow(/read-only/);
     await expect(call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`)).rejects.toThrow(/read-only/);
-    await expect(call(U.pm, `proj_site_file_select('${CREW}', array['${f}']::uuid[])`)).rejects.toThrow(/read-only/);
+    const f2 = await cloud("second-after.pdf");
+    await expect(call(U.pm, `proj_site_file_select('${CREW}', array['${f}', '${f2}']::uuid[])`)).rejects.toThrow(/read-only/);       // choosing MORE is a write
+    // taking access AWAY is not: the manager (or a founder) can stop a colleague and narrow a technician's list while everything else is frozen
+    expect(await call<Row>(U.founder, `proj_site_file_select('${CREW}', '{}'::uuid[])`)).toMatchObject({ withdrawn: 1 });
+    expect(await call<Row>(U.founder, `proj_file_assignee_set('${P}', '${U.stranger}', false, 'finished')`)).toMatchObject({ outcome: "removed" });
+    expect(await visible(U.stranger, f)).toBe(false);
     await admin(`update proj_projects set status = 'in_progress' where id = '${P}'`);
     expect(await svc<Row>(U.pm, `proj_file_restore('${U.pm}', '${gone}', 'present')`)).toMatchObject({ outcome: "restored" });
     expect(await visible(U.stranger, f)).toBe(false);                                                           // the removed assignee was not revived
+    expect(await call<Row[]>(U.tech, 'proj_my_site_files()')).toEqual([]);                                      // nor the withdrawn site selection
   });
 
   // ---- D7 ----
