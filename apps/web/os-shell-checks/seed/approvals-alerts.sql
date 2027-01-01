@@ -16,6 +16,11 @@ insert into auth.users (id, email) values ('00000000-0000-4000-8000-0000000000b3
 insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date) values
   ('00000000-0000-4000-8000-0000000000f3', '00000000-0000-4000-8000-0000000000b3', 'L-22', '00000000-0000-4000-8000-00000000a001', 'AE', 'Theo', 'Technical', '2024-01-01');
 insert into user_roles (user_id, role) values ('00000000-0000-4000-8000-0000000000b3', 'cto');
+-- A second independent Finance person, who checks a bank reversal someone else reported.
+insert into auth.users (id, email) values ('00000000-0000-4000-8000-0000000000b4', 'fin2@e2e.local');
+insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date) values
+  ('00000000-0000-4000-8000-0000000000f4', '00000000-0000-4000-8000-0000000000b4', 'L-23', '00000000-0000-4000-8000-00000000a001', 'AE', 'Nadia', 'Second', '2024-01-01');
+insert into user_roles (user_id, role, company_id) values ('00000000-0000-4000-8000-0000000000b4', 'finance', '00000000-0000-4000-8000-00000000a001');
 update profiles p set full_name = e.first_name || ' ' || e.last_name from employees e where e.user_id = p.id;
 
 -- HR's own forgotten clock-out (a shift opened last Saturday, a rest day), and two long overnight shifts of one employee with alerts already acknowledged.

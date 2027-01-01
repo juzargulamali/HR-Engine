@@ -766,7 +766,12 @@ language sql stable security definer set search_path = public, pg_temp as $$
       when a.entity_type::text = 'payroll_export_run' then null
       when a.entity_type::text = 'leave_request' and a.reviewer_basis is distinct from 'hr_final' and jsonb_array_length(public.leave_hr_final_reasons(a.entity_id)) > 0
            and not public.leave_sole_hr_decider(a.entity_id, a.approver_id) then 'HR makes the final decision'
-      when exists (select 1 from public.approval_workflow_steps s where s.workflow_id = a.workflow_id and s.step_order > a.step_order) then 'One more approval follows'
+      -- self-clock Recovery Leave has its own routes: only the lead's step of one of them is followed by HR's
+      when a.entity_type::text = 'recovery_credit' and exists (select 1 from public.recovery_credit_requests q where q.id = a.entity_id and q.applicant_route is not null) then
+        case when a.step_order = 1 and exists (select 1 from public.recovery_credit_requests q where q.id = a.entity_id and q.applicant_route = 'employee_lead_then_hr')
+             then 'HR Admin decides the credit' else 'This decision completes it' end
+      when exists (select 1 from public.approval_workflow_steps s where s.workflow_id = a.workflow_id and s.step_order > a.step_order and s.condition is null) then 'One more approval follows'
+      when exists (select 1 from public.approval_workflow_steps s where s.workflow_id = a.workflow_id and s.step_order > a.step_order) then 'Another approval may follow'
       else 'This decision completes it' end)
   from public.approvals a where a.id = p_approval_id
 $$;

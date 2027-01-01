@@ -125,6 +125,33 @@ for (let i = 0; i < 2; i += 1) {
 }
 check(Number(psql("select count(*) from recovery_windows where employee_id = '00000000-0000-4000-8000-0000000000e5' and hr_verified_at is not null")) >= 1, "HR verified hours from the alert itself");
 
+// 3b. Move to history: more than 300 alerts whose hours are gone, two whose source cannot be matched. Rows are made directly (no triggers).
+const e7 = "00000000-0000-4000-8000-0000000000e7";
+psql(`set session_replication_role = replica;
+  create temp table src as select * from recovery_periods limit 1;
+  insert into recovery_periods select (jsonb_populate_record(s, jsonb_build_object('id', ('00000000-0000-4000-9000-' || lpad(g::text, 12, '0'))::uuid, 'employee_id', '${e7}', 'started_at', timestamptz '2025-01-01' + g * interval '1 day', 'last_work_end_at', timestamptz '2025-01-01' + g * interval '1 day' + interval '9 hours', 'status', 'superseded', 'has_open_session', false))).* from src s, generate_series(1, 320) g;
+  create temp table al as select * from recovery_alerts limit 1;
+  insert into recovery_alerts select (jsonb_populate_record(a, jsonb_build_object('id', ('00000000-0000-4000-a000-' || lpad(g::text, 12, '0'))::uuid, 'employee_id', '${e7}', 'period_id', case when g <= 320 then ('00000000-0000-4000-9000-' || lpad(g::text, 12, '0'))::uuid else ('00000000-0000-4000-b000-' || lpad(g::text, 12, '0'))::uuid end, 'period_started_at', timestamptz '2025-01-01' + g * interval '1 day', 'triggered_at', timestamptz '2025-01-01' + g * interval '1 day', 'dedup_key', 'flow:' || g, 'status', 'acknowledged'))).* from al a, generate_series(1, 322) g`);
+const history = () => psql("select count(*) from recovery_alerts where status = 'obsolete'");
+const gone = () => psql(`select count(*) from recovery_alerts where employee_id = '${e7}' and status = 'acknowledged'`);
+const unchanged = () => psql("select (select count(*) from comp_day_ledger) || ':' || (select count(*) from attendance_sessions)");
+const before = unchanged();
+const t0 = Date.now();
+await go(hr, "/alerts");
+console.log(`TIME alerts page with 320+ alerts: ${Date.now() - t0} ms`);
+const move = hr.getByRole("button", { name: /^Move \d+ resolved alerts? to history/ }).first();
+const offered = Number((/Move (\d+)/.exec(await move.innerText()) ?? [0, 0])[1]);
+check(offered >= 320, `the offered number covers the items beyond 300 (${offered})`);
+await shot(hr, "3c-move-to-history-desktop-dark");
+const h0 = Number(history());
+await move.click();
+await until("exactly the counted set moved", async () => Number(history()) - h0 === offered);
+check(gone() === "2", "the two with no matching source stay listed");
+check(unchanged() === before, "no hours or credit changed");
+check(psql("select count(*) from recovery_alert_reconciliations") !== "0", "the move is recorded");
+await go(hr, "/alerts");
+check(!(await hr.getByRole("button", { name: /^Move \d+ resolved/ }).count()), "pressing again is not offered");
+
 // 4. Waiting on others (oversight, no action buttons for someone else's step).
 await go(hr, "/approvals?tab=waiting");
 const waiting = await main(hr);
@@ -167,22 +194,85 @@ await finemp.getByRole("button", { name: "Pay directly instead" }).click();
 await until("the claim is held out of payroll", async () => psql(`select claim_not_owed_reason('${claim}')`) === "direct_not_confirmed");
 await go(finemp, `/reimbursements/${claim}`);
 const form = finemp.getByTestId("direct-payment");
-await form.getByLabel("Date paid").fill(psql("select leave_local_today('AE')"));
-await form.getByLabel("Bank or payment reference").fill("TEST-REF-1");
-await form.getByLabel(/Proof of payment/).setInputFiles({ name: "proof.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n") });
+const pdf = (words) => ({ name: "proof.pdf", mimeType: "application/pdf", buffer: Buffer.from(`%PDF-1.4\n% ${words}\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n`) });
+const fill = async (f, ref, words) => {
+  await f.getByLabel("Date paid").fill(psql("select leave_local_today('AE')"));
+  await f.getByLabel("Bank or payment reference").fill(ref);
+  await f.getByLabel(/Proof of payment/).setInputFiles(pdf(words));
+};
+// An upload cut off part way: nothing is recorded, what was typed is still there, and trying again works.
+let cut = true;
+await finemp.route("**/storage/**", (route) => (cut && ["POST", "PUT"].includes(route.request().method()) ? route.abort() : route.continue()));
+await fill(form, "TEST-REF-1", "first proof");
 await form.getByRole("button", { name: "Record proof" }).click();
-await until("proof is recorded and no payment exists yet", async () => psql("select count(*) from expense_direct_reservations where reference = 'TEST-REF-1'") === "1" && psql("select count(*) from expense_payments") === "0");
+await finemp.waitForTimeout(2500);
+check(psql("select count(*) from expense_direct_proofs") === "0", "an interrupted upload records nothing");
+check((await form.getByLabel("Bank or payment reference").inputValue()) === "TEST-REF-1" && /not|could|try/i.test(await form.innerText()), "the entry is kept and the failure is said");
+cut = false;
+await form.getByRole("button", { name: "Record proof" }).click();
+await until("the retry records one proof and no payment", async () => psql("select count(*) from expense_direct_proofs") === "1" && psql("select count(*) from expense_payments") === "0");
+finemp.errors.length = 0;
 await go(finemp, `/reimbursements/${claim}`);
 check(/Waiting for Cleo Chief to confirm payment/.test(await main(finemp)), "the claimant sees who must confirm");
 check(/Held for direct payment/.test(await main(finemp)) && !/payroll run to pick it up/.test(await main(finemp)), "the claim does not say payroll will pick it up");
 await shot(finemp, "6a-waiting-confirmation-desktop-dark");
 const finempPhone = await as("finemp", phone, "light");
 await go(finempPhone, `/reimbursements/${claim}`); await shot(finempPhone, "6b-waiting-confirmation-phone-light"); await fits(finempPhone, "expense, phone");
+
 await go(ceo, "/approvals");
+const facts = await main(ceo);
+check(/AED ?42[.0]* to Felix Ledger, paid .+, reference TEST-REF-1/.test(facts), "the approver sees payee, amount, currency, date and reference together");
+const opened = ceo.context().waitForEvent("page", { timeout: 8000 }).catch(() => null);
+const download = ceo.waitForEvent("download", { timeout: 8000 }).catch(() => null);
+await ceo.getByRole("button", { name: "Open the payment proof" }).first().click();
+const got = await Promise.race([opened, download]);
+check(!!got, "the approver can open the pending proof");
+if (got && "close" in got) await got.close();
+await shot(ceo, "6c-confirm-on-approvals-desktop-dark");
+// The proof is replaced under the same reference while the approver's page stays open.
+const first = psql("select proof_id from expense_direct_reservations");
+await finemp.getByText("Replace the proof").click();
+const again = finemp.getByTestId("direct-payment");
+await fill(again, "TEST-REF-1", "corrected proof");
+await again.getByRole("button", { name: "Record proof" }).click();
+await until("the replacement is a new revision and the old one is kept", async () => psql("select count(*) from expense_direct_proofs") === "2" && psql("select proof_id from expense_direct_reservations") !== first);
 await ceo.getByRole("button", { name: "Confirm payment" }).click();
-await until("one confirmed payment closes the claim", async () => psql("select count(*) from expense_payments where reversed_at is null") === "1" && psql(`select claim_not_owed_reason('${claim}')`) === "paid_directly");
+await ceo.waitForTimeout(2000);
+check(psql("select count(*) from expense_payments") === "0", "the stale page cannot confirm the replaced proof");
+check(/changed|replaced|open|again|reload/i.test(await main(ceo)), "and it says what to do");
+await shot(ceo, "6d-stale-confirm-desktop-dark");
+await go(ceo, `/reimbursements/${claim}`);
+await ceo.getByRole("button", { name: "Confirm payment" }).click();
+await until("confirmed once from the claim page", async () => psql("select count(*) from expense_payments where reversed_at is null") === "1" && psql(`select claim_not_owed_reason('${claim}')`) === "paid_directly");
 await go(ceo, "/approvals");
 check(!/Confirm payment/.test(await main(ceo)), "nothing is left to confirm");
+
+// 7. A bank reversal: reported by one Finance person, checked by another, repaid by one chosen route.
+const fin2 = await as("fin2");
+await go(fin, `/reimbursements/${claim}`);
+await fin.getByText("The bank reversed this payment").click();
+await fin.getByLabel(/Amount the bank reversed/).fill("42");
+await fin.getByLabel("Date reversed").fill(psql("select leave_local_today('AE')"));
+await fin.getByLabel("What the bank reported").fill("Account number rejected by the bank");
+await fin.getByLabel("Bank evidence").setInputFiles(pdf("bank notice"));
+await fin.getByRole("button", { name: "Report the reversal" }).click();
+await until("the reversal is recorded and nothing is payable", async () => psql("select status from expense_payment_reversals") === "reported" && psql(`select claim_not_owed_reason('${claim}')`) === "reversal_held");
+await go(fin, `/reimbursements/${claim}`);
+check(!(await fin.getByRole("button", { name: "It was reversed" }).count()), "the person who reported it cannot check it");
+await go(finemp, `/reimbursements/${claim}`);
+check(!(await finemp.getByRole("button", { name: "It was reversed" }).count()), "nor can the claimant");
+await go(fin2, "/approvals");
+check(/Bank reversal/.test(await main(fin2)), "the second Finance person has it under For me");
+await shot(fin2, "7a-reversal-check-desktop-dark");
+await fin2.getByLabel("What you checked at the bank").fill("Matched the bank statement");
+await fin2.getByRole("button", { name: "It was reversed" }).click();
+await until("confirmed, and still not payable until a route is chosen", async () => psql("select status from expense_payment_reversals") === "confirmed" && psql(`select claim_not_owed_reason('${claim}')`) === "reversal_held");
+await go(fin2, "/approvals");
+await shot(fin2, "7b-reversal-route-desktop-dark");
+await fin2.getByRole("button", { name: "Pay through payroll" }).click();
+await until("one repayment route, the original payment kept", async () => psql(`select coalesce(claim_not_owed_reason('${claim}'), 'owed')`) === "owed" && psql("select count(*) from expense_payments") === "1" && psql("select count(*) from expense_items") === "1");
+await go(fin2, "/approvals");
+check(!/Pay through payroll/.test(await main(fin2)), "a second route is not offered");
 
 const errors = Object.entries(people).flatMap(([k, p]) => p.errors.map((e) => `${k} ${e}`));
 check(errors.length === 0, `no console or page errors${errors.length ? `: ${errors.slice(0, 5).join(" | ")}` : ""}`);
