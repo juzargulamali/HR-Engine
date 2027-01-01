@@ -15,6 +15,7 @@ export function DirectPayment({ load, claimId, today }: { load: Load<DirectClaim
     : c.held === "proof_recorded" ? `Waiting for ${c.approver_name ?? "the approver"} to confirm payment`
     : c.held === "reserved" ? "Held for direct payment. Payroll will not pick it up."
     : c.paid ? "Paid directly"
+    : c.in_settlement ? "Approved. It is in the final settlement, so payroll does not add it."
     : c.stage === "cleared" ? "Approved. Payroll pays it." : "Waiting for approval";
   return (
     <Card data-testid="direct-payment">

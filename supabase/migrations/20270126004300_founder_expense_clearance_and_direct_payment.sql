@@ -222,12 +222,25 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 revoke all on function public._expense_independent_finance(uuid, uuid) from public, anon, authenticated;
 
--- The route Finance chose after the last confirmed bank reversal. It holds until the claim is settled.
+-- The route Finance chose after the last confirmed bank reversal. It holds until the claim is settled. A direct repayment that
+-- independent Finance found unpaid (its reservation, made with the choice, was released) goes back to payroll; the choice itself stays as recorded.
 create or replace function public._expense_route(p_claim uuid) returns text
 language sql stable security definer set search_path = public, pg_temp as $$
-  select v.route from public.expense_payment_reversals v where v.claim_id = p_claim and v.status = 'confirmed' and v.route is not null order by v.routed_at desc limit 1
+  select case when v.route = 'direct' and exists (select 1 from public.expense_direct_reservations r where r.claim_id = v.claim_id and r.reserved_at = v.routed_at and r.status = 'released')
+              then 'payroll' else v.route end
+    from public.expense_payment_reversals v where v.claim_id = p_claim and v.status = 'confirmed' and v.route is not null order by v.routed_at desc limit 1
 $$;
 revoke all on function public._expense_route(uuid) from public, anon, authenticated;
+
+-- A reversed expense on the payroll route that an approved final settlement already owes: ordinary payroll does not owe it again.
+-- Reopening the settlement gives it back to payroll.
+create or replace function public._expense_in_settlement(p_claim uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select public._expense_route(p_claim) = 'payroll' and exists (
+    select 1 from public.expense_items i join public.final_settlement_statements s on s.employee_id = i.employee_id
+     where i.claim_id = p_claim and s.status = 'approved' and s.figures -> 'claims' -> 'approved_not_on_run' @> jsonb_build_array(jsonb_build_object('id', p_claim)))
+$$;
+revoke all on function public._expense_in_settlement(uuid) from public, anon, authenticated;
 
 create or replace function public.expense_direct_reserve(p_claim uuid) returns uuid
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -441,6 +454,7 @@ begin
   end if;
   update public.expense_direct_reservations set status = 'released', closed_by = auth.uid(), closed_at = now(), close_note = left(btrim(p_reason), 500) where id = r.id;
   perform public._exp_log(p_claim, 'direct payment reconciled as not paid', p_reason);
+  if public._expense_route(p_claim) = 'payroll' then perform public._exp_log(p_claim, 'repayment returned to payroll'); end if;
   return 'released';
 end $$;
 revoke all on function public.expense_direct_reconcile(uuid, boolean, text, uuid) from public, anon;
@@ -589,6 +603,14 @@ begin
   if new.source_reference_type is distinct from 'reimbursement_claim' then return new; end if;
   -- the claim row is locked first, so a reservation made at the same moment is either seen here or sees this line
   perform 1 from public.reimbursement_claims where id = new.source_reference_id for update;
+  if public._expense_route(new.source_reference_id) = 'payroll' then
+    -- the settlement's own lock: an approval in progress is finished first, and a later one sees this line
+    perform pg_advisory_xact_lock(hashtext('final_settlement:' || i.employee_id::text)) from public.expense_items i where i.claim_id = new.source_reference_id;
+    if public._expense_in_settlement(new.source_reference_id) then
+      if new.is_manual then raise exception 'This expense is in an approved final settlement, so payroll does not pay it again.' using errcode = '23514', hint = 'in_settlement'; end if;
+      return null;
+    end if;
+  end if;
   if not public._expense_held(new.source_reference_id) then return new; end if;
   if new.is_manual then raise exception 'This expense is held for a payment that is not settled.' using errcode = '23514', hint = 'direct_reserved'; end if;
   return null;
@@ -700,7 +722,8 @@ begin
         'can_report_reversal', x.payment_id is not null and x.reversal_id is null and x.fin,
         'can_review_reversal', x.reversal_status in ('reported', 'held_for_review') and x.fin and not x.mine and x.prepared_by is distinct from auth.uid(),
         'can_route', x.reversal_status = 'confirmed' and x.fin and not x.mine,
-        'can_route_direct', x.live is not null and public._expense_claimant_finance(x.claim_id)
+        'can_route_direct', x.live is not null and public._expense_claimant_finance(x.claim_id),
+        'in_settlement', public._expense_in_settlement(x.claim_id)
       ) order by x.claim_id)
       from x
      where (x.stage <> 'cleared' or x.mine or x.founder = auth.uid() or x.fin)
@@ -757,7 +780,8 @@ begin
       v_next := 'This is outside the approved budget: an authorised approver decides the exception. It stays pending until then.';
       if v_people is null then v_blocker := 'No independent authorised approver is set up for this company.'; end if;
     when 'cleared' then
-      v_next := case public.claim_not_owed_reason(p_claim)
+      v_next := case coalesce(public.claim_not_owed_reason(p_claim), case when public._expense_in_settlement(p_claim) then 'in_settlement' end)
+        when 'in_settlement' then 'In the approved final settlement, so payroll does not add it. Payment is not tracked here.'
         when 'paid_directly' then 'Reimbursed directly.'
         when 'company_card' then 'Paid by company card: nothing is owed to the claimant.'
         when 'company_bill' then 'Billed to the company: nothing is owed to the claimant. Paying the supplier is not tracked here.'

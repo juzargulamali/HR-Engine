@@ -8,6 +8,12 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-01 (Approvals and alerts: payment integrity checks) | draft pull request | row 131
+* A direct repayment found unpaid after a bank reversal returns to payroll and stays there: no new or hand-recorded direct payment.
+* A reversed, payroll-routed expense listed by an approved final settlement is not added to ordinary payroll while that settlement stays approved.
+* Tests: `packages/rls-tests/test/approvals_alerts_simplification.rls.test.ts` (row 131, including both payroll and settlement orders and the same moment).
+* **Status:** proposed as a draft; not merged, not deployed, no hosted database involved.
+
 ### 2027-01-01 (Approvals and alerts: independent QA corrections) | draft pull request | rows 130 and 131
 * A transfer reported uncertain before proof can be recorded as paid from attached bank evidence, by independent Finance, including when the claimant has lost Finance access.
 * The repayment route chosen after a bank reversal holds at every payment entry point until settled.

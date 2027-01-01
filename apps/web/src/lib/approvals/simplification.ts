@@ -25,7 +25,7 @@ export type DirectClaim = {
   approver_name: string | null; reconcile_reason: "approver_unavailable" | "claim_changed" | "claimant_authority" | "unsure" | "approver_overdue" | null; finance_names: string | null;
   reversal: { id: string; status: "reported" | "held_for_review" | "confirmed"; amount: number; reversed_on: string; reason: string; prepared_by: string | null; partial: boolean } | null;
   can_clear: boolean; can_reserve: boolean; can_proof: boolean; can_release: boolean; can_unsure: boolean; can_confirm: boolean; can_reconcile: boolean;
-  can_evidence?: boolean; can_report_reversal: boolean; can_review_reversal: boolean; can_route: boolean; can_route_direct: boolean;
+  in_settlement?: boolean; can_evidence?: boolean; can_report_reversal: boolean; can_review_reversal: boolean; can_route: boolean; can_route_direct: boolean;
 };
 
 async function read<T>(supabase: Client, fn: string, ok: (v: unknown) => boolean): Promise<Load<T>> {
