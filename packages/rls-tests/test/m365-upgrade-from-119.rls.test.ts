@@ -28,7 +28,7 @@ describe("rows 132 to 134 upgrade a populated row-119 baseline", () => {
     await q(`
       insert into countries (code, name, default_currency) values ('AE','United Arab Emirates','AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO}','Fictional UAE','AE','AED');
-      insert into auth.users (id, email) values ('${PM}','pm@upg.ae'), ('${MEM}','mem@upg.ae'), ('${TECH}','tech@upg.ae');
+      insert into auth.users (id, email) values ('${PM}','pm@example.test'), ('${MEM}','mem@example.test'), ('${TECH}','tech@example.test');
       insert into proj_company_settings (company_id, reference_code) values ('${CO}','UAE');
       insert into proj_company_grants (user_id, company_id, capabilities) values ('${PM}','${CO}','{}'), ('${MEM}','${CO}','{}');
       insert into user_roles (user_id, role, company_id) values ('${PM}','hr_admin','${CO}');
