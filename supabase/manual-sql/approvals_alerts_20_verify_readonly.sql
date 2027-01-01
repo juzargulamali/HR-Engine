@@ -31,9 +31,10 @@ select row_no, check_name, case when ok then 'OK' else 'STOP' end as result from
              and not has_table_privilege('anon', to_regclass('public.' || t.n), 'select, insert, update, delete')) from t)
   union all select 3, 'signed-in people can call the new actions and anonymous callers cannot',
          (select bool_and(coalesce(has_function_privilege('authenticated', to_regprocedure(api.fn), 'execute') and not has_function_privilege('anon', to_regprocedure(api.fn), 'execute'), false)) from api)
-  union all select 4, 'alert settling and reservation guards are on',
+  union all select 4, 'alert settling, reservation and sole HR leave guards are on',
          (select count(*) from pg_trigger where not tgisinternal and tgname = 'recovery_alert_settle' and tgenabled <> 'D') = 4
          and (select count(*) from pg_trigger where not tgisinternal and tgname in ('expense_reserved_payment_guard', 'expense_a_reserved_payroll_guard', 'expense_held_stage_guard') and tgenabled <> 'D') = 3
+         and (select count(*) from pg_trigger where not tgisinternal and tgname in ('leave_sole_hr_mark', 'leave_sole_hr_reassign_guard') and tgenabled <> 'D') = 2
   union all select 5, 'the approved job title passes the guard only through its trigger condition',
          pg_get_triggerdef((select oid from pg_trigger where tgname = 'employees_guard_self_update' and tgrelid = 'public.employees'::regclass)) like '%_approved_title_write%'
 ) x order by row_no;

@@ -8,6 +8,12 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-01 (Approvals and alerts: independent QA corrections) | draft pull request | rows 130 and 131
+* A transfer reported uncertain before proof can be recorded as paid from attached bank evidence, by independent Finance, including when the claimant has lost Finance access.
+* The repayment route chosen after a bank reversal holds at every payment entry point until settled.
+* Waiting on others, For me, the menu and My Day give the same next actor; completed direct payments are under Reviewed; a substitute who can only move a leave has one counted task.
+* Temporary HR cover can move, but no longer decide or take over, the only HR person's own overdue leave.
+
 ### 2027-01-01 (Approvals and alerts: corrections round) | draft pull request | rows 128 to 131
 * Payment proof is reviewed by its exact revision from Approvals and the claim page; a founder who prepared the allocation does not clear it; uncertain transfers stay held; a bank reversal is checked by a second Finance person before one repayment route is chosen.
 * Alerts: a corrected shift gets its exact check, a replaced period is resolved only with proof, every live alert is read, and Move to history moves exactly the counted set. The sole HR route holds under temporary cover and says who can move it. Waiting on others adds handovers, commercial approvals and equipment jobs; older cards show done and next steps.

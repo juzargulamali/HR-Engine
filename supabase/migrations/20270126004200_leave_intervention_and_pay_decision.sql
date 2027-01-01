@@ -1022,7 +1022,7 @@ begin
         'leave_type_code', lr.leave_type_code, 'start_date', lr.start_date, 'end_date', lr.end_date, 'total_days', lr.total_days,
         'submitted_at', coalesce(lr.submitted_at, lr.created_at), 'step_since', a.created_at,
         'manager_name', public.hr_person_name(a.approver_id), 'working_days', s.age, 'urgent', s.urgent, 'ordinary', s.ordinary,
-        'calendar_missing', s.age is null, 'can_decide', s.ordinary and s.due)
+        'calendar_missing', s.age is null, 'can_decide', s.ordinary and s.due and not public._leave_sole_hr_request(lr.id))
       order by lr.start_date, lr.id)
       from public.approvals a
       join public.leave_requests lr on lr.id = a.entity_id and lr.deleted_at is null and lr.status in ('submitted', 'pending_approval')
@@ -1050,6 +1050,9 @@ begin
     raise exception 'This request is not yours to decide.' using errcode = '42501';
   end if;
   if a.decision <> 'pending' then raise exception 'Someone already decided this request. Reload the page.' using errcode = '55000', hint = 'leave_already_decided'; end if;
+  if public._leave_sole_hr_request(a.entity_id) then
+    raise exception 'This is the only HR person''s own leave. Move it to the other CEO or CTO; HR cover does not decide it.' using errcode = '42501', hint = 'leave_sole_hr';
+  end if;
   select * into s from public._leave_step_age(a.id);
   if not s.ordinary then raise exception 'This request needs its usual steps, so HR cannot decide it this way.' using errcode = '42501'; end if;
   if s.age is null then
@@ -1071,6 +1074,20 @@ begin
 end $$;
 revoke all on function public.leave_hr_direct_decide(uuid, boolean, text) from public, anon;
 grant execute on function public.leave_hr_direct_decide(uuid, boolean, text) to authenticated;
+
+-- Naming a reviewer for the only HR person's own leave: only a CEO or CTO for all companies, never the person doing the naming.
+create or replace function public._leave_sole_hr_reassign_guard() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if public._leave_sole_hr_request(new.leave_request_id) and (new.to_approver_id is not distinct from auth.uid() or not public._lc_founder(new.to_approver_id)) then
+    raise exception 'This is the only HR person''s own leave. It can only be moved to the other CEO or CTO.' using errcode = '42501', hint = 'leave_sole_hr';
+  end if;
+  return new;
+end $$;
+revoke all on function public._leave_sole_hr_reassign_guard() from public, anon, authenticated;
+drop trigger if exists leave_sole_hr_reassign_guard on public.approval_reassignments;
+create trigger leave_sole_hr_reassign_guard before insert on public.approval_reassignments
+  for each row when (new.kind = 'hr_reassignment') execute function public._leave_sole_hr_reassign_guard();
 
 -- ---- Q11: the sole HR employee's own leave moved to the other CEO/CTO ----------------------------------------------------------------
 -- Who may move it: someone who is not the employee and not the new approver, and who is an HR Admin of the company (the cover an

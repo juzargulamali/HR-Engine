@@ -25,7 +25,7 @@ export type DirectClaim = {
   approver_name: string | null; reconcile_reason: "approver_unavailable" | "claim_changed" | "claimant_authority" | "unsure" | "approver_overdue" | null; finance_names: string | null;
   reversal: { id: string; status: "reported" | "held_for_review" | "confirmed"; amount: number; reversed_on: string; reason: string; prepared_by: string | null; partial: boolean } | null;
   can_clear: boolean; can_reserve: boolean; can_proof: boolean; can_release: boolean; can_unsure: boolean; can_confirm: boolean; can_reconcile: boolean;
-  can_report_reversal: boolean; can_review_reversal: boolean; can_route: boolean; can_route_direct: boolean;
+  can_evidence?: boolean; can_report_reversal: boolean; can_review_reversal: boolean; can_route: boolean; can_route_direct: boolean;
 };
 
 async function read<T>(supabase: Client, fn: string, ok: (v: unknown) => boolean): Promise<Load<T>> {
@@ -54,7 +54,7 @@ export type Simplification = Awaited<ReturnType<typeof loadSimplification>>;
 
 const rows = <T,>(l: Load<T[]>): T[] => (l.state === "ok" ? l.data : []);
 /** A payment step this person can do now. One rule for the Approvals list, the count, My Day and the menu. */
-export const directIsMine = (c: DirectClaim) => c.can_clear || c.can_confirm || c.can_reconcile || c.can_review_reversal || c.can_route || (c.mine && c.can_proof && c.held === "reserved");
+export const directIsMine = (c: DirectClaim) => c.can_clear || c.can_confirm || c.can_reconcile || c.can_review_reversal || c.can_route || (c.mine && c.can_proof && c.held === "reserved" && !c.unsure);
 const directTitle = (c: DirectClaim) => c.can_confirm ? "Payment to confirm" : c.can_reconcile ? "Payment to reconcile" : c.can_clear ? "Expense to approve"
   : c.can_review_reversal ? "Bank reversal to check" : c.can_route ? "Reversed payment to route" : "Payment proof to record";
 export type Action = { key: string; title: string; since: string | null; href: string };
@@ -65,9 +65,12 @@ export type Action = { key: string; title: string; since: string | null; href: s
  */
 export function simplificationActions(l: Simplification): Action[] {
   const own = l.ownFinish.state === "ok" ? l.ownFinish.data.items : [];
+  const decidable = new Set(rows(l.leaveSteps).filter((r) => r.can_decide).map((r) => r.approval_id));
   return [
     ...own.filter((i) => i.can_decide || i.can_finish).map((i) => ({ key: `own-finish:${i.id}`, title: `Finish time to check: ${i.employee_name}`, since: i.sent_at, href: "/approvals#own-finish" })),
     ...rows(l.leaveSteps).filter((r) => r.can_decide).map((r) => ({ key: `approval:${r.approval_id}`, title: `Delayed leave you can decide: ${r.employee_name}`, since: r.step_since, href: "/approvals#delayed-leave" })),
+    // moving the decision is this person's one task on it; whoever can also decide it already has the entry above
+    ...rows(l.founderCover).filter((c) => c.can_move && !decidable.has(c.approval_id)).map((c) => ({ key: `approval:${c.approval_id}`, title: `Leave you can move to the other CEO or CTO: ${c.employee_name}`, since: c.step_since, href: "/approvals#founder-cover" })),
     ...rows(l.direct).filter(directIsMine).map((c) => ({ key: `expense:${c.claim_id}`, title: `${directTitle(c)}: ${c.claimant_name}`, since: null, href: "/approvals#direct-expenses" })),
   ];
 }

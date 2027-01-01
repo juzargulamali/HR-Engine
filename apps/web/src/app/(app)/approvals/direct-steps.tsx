@@ -33,13 +33,19 @@ export function DirectSteps({ c, today }: { c: DirectClaim; today: string }) {
 
       {c.can_clear ? <ClearAsManager claimId={c.claim_id} version={c.version} /> : null}
       {c.can_reserve ? <ReserveDirect claimId={c.claim_id} /> : null}
+      {c.unsure && c.can_proof && c.held === "reserved" ? <p>If the bank shows it was sent, attach that evidence. It stays held until independent Finance checks it.</p> : null}
       {c.can_proof ? (c.held === "reserved"
         ? <DirectProofForm claimId={c.claim_id} today={today} replaces={null} />
         : <Fold label="Replace the proof"><DirectProofForm claimId={c.claim_id} today={today} replaces={c.proof_id} /></Fold>) : null}
       {c.can_confirm && c.proof_id ? <ConfirmDirect claimId={c.claim_id} proofId={c.proof_id} question={`Confirm that ${facts}? Open the proof first.`} /> : null}
       {c.can_release ? <Fold label="I sent nothing"><ReleaseDirect claimId={c.claim_id} /></Fold> : null}
       {c.can_unsure ? <Fold label="The transfer failed, was cancelled, or I'm not sure"><UnsureDirect claimId={c.claim_id} /></Fold> : null}
-      {c.can_reconcile && c.reconcile_reason ? (<><p>{WHY[c.reconcile_reason]}</p><ReconcileDirect claimId={c.claim_id} proofId={c.proof_id} hasProof={c.held === "proof_recorded"} /></>) : null}
+      {c.can_reconcile && c.reconcile_reason ? (<>
+        <p>{WHY[c.reconcile_reason]}</p>
+        <p>Reserved for {amount} to {c.claimant_name}.{c.held === "reserved" ? " If the bank shows it was paid, attach that evidence first, then record it. Do not mark it unpaid." : ""}</p>
+        {c.can_evidence ? <Fold label={c.held === "reserved" ? "Attach bank evidence" : "Replace the evidence"}><DirectProofForm claimId={c.claim_id} today={today} replaces={c.held === "reserved" ? null : c.proof_id} independent /></Fold> : null}
+        <ReconcileDirect claimId={c.claim_id} proofId={c.proof_id} hasProof={c.held === "proof_recorded"} />
+      </>) : null}
       {c.held && !c.can_reconcile && !c.can_confirm && (c.reconcile_reason || c.mine) ? (
         <p className="text-muted-foreground">{c.reconcile_reason ? `${WHY[c.reconcile_reason]} Finance settles it: ${c.finance_names ?? NOBODY}` : c.finance_names ? `If ${c.approver_name ?? "the approver"} cannot confirm within 4 working days, Finance settles it: ${c.finance_names}.` : NOBODY}</p>
       ) : null}

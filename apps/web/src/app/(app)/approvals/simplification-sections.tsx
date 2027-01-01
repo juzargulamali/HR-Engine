@@ -62,9 +62,9 @@ export function SimplificationSections({ load, today }: { load: Simplification; 
           ))}</ul></CardContent></Card>
       ) : null}
       {load.founderCover.state === "failed" ? <Failed title="Leave that can move" /> : cover.length > 0 ? (
-        <Card data-testid="founder-cover"><CardHeader><CardTitle>Move to the other CEO or CTO</CardTitle></CardHeader>
+        <Card id="founder-cover" data-testid="founder-cover"><CardHeader><CardTitle>Move to the other CEO or CTO</CardTitle></CardHeader>
           <CardContent><ul className="space-y-4">{cover.map((c) => (
-            <li key={c.approval_id} className={row}>
+            <li key={c.approval_id} data-actionable className={row}>
               <p><strong>{c.employee_name}</strong> · {leaveTypeLabel(c.leave_type_code)} · {dates(c.start_date, c.end_date)} · with {c.with_name ?? "the manager"}</p>
               <details><summary className="min-h-11 cursor-pointer sm:min-h-0">Move the decision</summary><div className="pt-2"><FounderCoverForm approvalId={c.approval_id} founders={c.founders!} /></div></details>
             </li>
@@ -87,20 +87,36 @@ export function SimplificationSections({ load, today }: { load: Simplification; 
   );
 }
 
+/** Who acts on a payment now, from the same facts the payment card uses. */
+function paymentStep(c: DirectClaim): { who: string; next: string; done: string; then: string | null } {
+  const finance = c.finance_names ?? "Nobody yet: a System Administrator gives another person Finance access";
+  if (c.reversal) {
+    const confirmed = c.reversal.status === "confirmed";
+    return { who: finance, done: confirmed ? "Bank reversal confirmed" : "Bank reversal reported", next: confirmed ? "Choose how it is paid again" : c.reversal.status === "held_for_review" ? "Review the held reversal against the bank" : "Check the bank reversal",
+      then: confirmed ? "It is paid once, by that route" : "Nothing is paid again until this is settled" };
+  }
+  if (c.held && c.reconcile_reason) return { who: finance, done: c.held === "proof_recorded" ? "Payment evidence recorded" : "Held for direct payment", next: "Check the bank and record what happened", then: "Paid once, or returned to payroll" };
+  if (c.held === "proof_recorded") return { who: c.approver_name ?? "The approving manager", done: "Cleared and payment proof recorded", next: "Confirm the payment", then: "The claim is closed as paid" };
+  if (c.held) return { who: c.claimant_name, done: "Cleared and held for direct payment", next: "Record the payment proof", then: "The approving manager confirms" };
+  return { who: "Payroll", done: "Cleared", next: "Include it in a payroll run", then: null };
+}
+
 export type WaitingRow = { key: string; what: string; who: string; next: string; since: string | null; done?: string | null; then?: string | null; href?: string };
 
 /** Oversight: what this person is allowed to see that is with someone else, naming who acts now and what happens next. */
 export function waitingOnOthers(l: Simplification): WaitingRow[] {
   const data = <T,>(x: Load<T[]>) => (x.state === "ok" ? x.data : []);
+  const movable = new Set(data(l.founderCover).filter((c) => c.can_move).map((c) => c.approval_id));
   const own = l.ownFinish.state === "ok" ? l.ownFinish.data.items : [];
   return [
     ...own.filter((i) => !i.mine && !i.can_decide && !i.can_finish && (i.status === "waiting_approval" || i.status === "approved_held"))
       .map((i) => ({ key: `own-finish:${i.id}`, what: `Finish time: ${i.employee_name}`, who: i.approvers ?? i.decided_by_name ?? "Nobody yet: HR names a reporting manager", next: i.status === "approved_held" ? (i.hold_reason ?? "Applying the change") : "Approve or return the proposed time", since: i.sent_at,
         done: i.status === "approved_held" ? `Approved by ${i.decided_by_name ?? "the reviewer"}` : "Finish time sent", then: i.status === "approved_held" ? null : "The hours are recalculated" })),
-    ...data(l.leaveSteps).filter((r) => !r.can_decide)
+    ...data(l.leaveSteps).filter((r) => !r.can_decide && !movable.has(r.approval_id))
       .map((r) => ({ key: `leave:${r.approval_id}`, what: `Leave: ${r.employee_name}, ${dates(r.start_date, r.end_date)}`, who: r.manager_name ?? "The named reviewer", next: r.calendar_missing ? "An HR Admin confirms the working calendar" : "Manager decides", since: r.step_since, done: "Request sent", then: r.ordinary ? "Nothing further: the manager's decision completes it" : "Its usual further checks" })),
-    ...data(l.direct).filter((c) => !c.mine && !c.can_clear && !c.can_confirm && !c.can_reconcile)
-      .map((c) => ({ key: `expense:${c.claim_id}`, what: `Expense: ${c.claimant_name}, ${money(c.currency, c.amount)}`, who: c.held === "proof_recorded" ? (c.approver_name ?? "The approving manager") : c.claimant_name, next: c.held === "proof_recorded" ? "Confirm the payment" : c.held ? "Record the payment proof" : "Payroll pays it", since: null, done: c.held === "proof_recorded" ? "Cleared and payment proof recorded" : "Cleared", then: c.held === "proof_recorded" ? "The claim is closed as paid" : c.held ? "The approving manager confirms" : null })),
+    // a completed payment is history, not something waiting
+    ...data(l.direct).filter((c) => !c.mine && !directIsMine(c) && !(c.paid && !c.reversal))
+      .map((c) => ({ key: `expense:${c.claim_id}`, what: `Expense: ${c.claimant_name}, ${money(c.currency, c.amount)}`, since: null, ...paymentStep(c) })),
   ];
 }
 

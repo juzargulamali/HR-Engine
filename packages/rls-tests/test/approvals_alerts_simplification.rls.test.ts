@@ -310,6 +310,32 @@ describe("row 130: delayed leave, the sole HR employee's own leave, and pay chan
     expect(await one(`select count(*)::int as n from approvals where entity_id = '${id}'`)).toEqual({ n: 1 });
   });
 
+  it("temporary HR cover may only move the sole HR employee's overdue ordinary leave: it cannot decide it or take it over", async () => {
+    const id = await submit(hr, "sick", 70);
+    const a = await step(id);
+    await age(a.id, 12);
+    const ordinary = await submit(await staff(), "sick", 70);
+    const o = await step(ordinary);
+    await age(o.id, 12);
+    await db.seed(`insert into user_roles (user_id, role, company_id) values ('${finance.userId}', 'hr_admin', '${COMPANY_AE}')`);
+    try {
+      const listed = await value<Row[]>(finance, "leave_manager_steps_waiting()");
+      expect(listed.find((r) => r.request_id === id)).toMatchObject({ can_decide: false });
+      expect(listed.find((r) => r.request_id === ordinary)).toMatchObject({ can_decide: true }); // ordinary staff escalation stays
+      await expect(value(finance, "leave_hr_direct_decide($1, true, 'Team is covered')", [a.id])).rejects.toThrow(/other CEO or CTO/);
+      await expect(value(finance, "hr_reassign_leave_approval($1, $2, 'Taking this over')", [a.id, finance.employeeId])).rejects.toThrow();
+      await expect(run(finance, "select decide_leave_approval($1, 'approved', 'Cover')", [a.id])).rejects.toThrow();
+      expect(await step(id)).toMatchObject({ approver_id: ceo.userId });
+      expect(await status(id)).not.toBe("approved");
+      expect(await value(finance, "leave_founder_cover($1, $2, 'Manager away until next week')", [a.id, cto.employeeId])).toBe("moved");
+      await run(cto, "select decide_leave_approval($1, 'approved', 'Cover confirmed')", [a.id]);
+      expect(await value(finance, "leave_hr_direct_decide($1, true, 'Team is covered')", [o.id])).toBe("approved");
+    } finally {
+      await db.seed(`delete from user_roles where user_id = '${finance.userId}' and role = 'hr_admin'`);
+    }
+    expect(await status(id)).toBe("approved");
+  });
+
   it("the sole HR employee's own late leave is one decision by their founder manager, with a reason", async () => {
     const id = await submit(hr, "sick", -20);
     const a = await step(id);
@@ -565,9 +591,89 @@ describe("row 131: a Finance employee's own expense", () => {
     }
   });
 
+  it("a transfer reported uncertain before any proof can still be recorded as paid once bank evidence is attached, and only once", async () => {
+    const x = await held();
+    await value(finEmp, "expense_direct_unsure($1, 'The bank screen timed out, not sure')", [x.claim_id]);
+    // the claimant, still Finance, may add the evidence; the hold and the independent check stay
+    expect(await mine(finEmp, x.claim_id)).toMatchObject({ can_proof: true, can_confirm: false, can_reconcile: false });
+    const proof = await prove(x.claim_id, "REF-40", `u-${n}`);
+    await expect(value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, proof])).rejects.toThrow(/not sure/);
+    await expect(value(finEmp, "expense_direct_reconcile($1, true, 'Bank statement checked', $2)", [x.claim_id, proof])).rejects.toThrow(/independent Finance/);
+    expect(await owed(x.claim_id)).toBe("direct_not_confirmed");
+    expect(await value(finance, "expense_direct_reconcile($1, true, 'Bank statement shows the debit', $2)", [x.claim_id, proof])).toBe("confirmed");
+    expect(await value(finance, "expense_direct_reconcile($1, true, 'Bank statement shows the debit', $2)", [x.claim_id, proof])).toBe("confirmed");
+    expect(await one(`select count(*)::int as n from expense_payments where claim_id = '${x.claim_id}'`)).toEqual({ n: 1 });
+    expect(await one(`select count(*)::int as n from expense_allocations where claim_id = '${x.claim_id}'`)).toEqual({ n: 1 });
+    expect(await owed(x.claim_id)).toBe("paid_directly");
+
+    // the claimant has lost Finance access: the independent reviewer attaches the bank evidence, then records it
+    const y = await held();
+    await value(finEmp, "expense_direct_unsure($1, 'The bank screen timed out, not sure')", [y.claim_id]);
+    await db.seed(`update user_roles set revoked_at = now() where user_id = '${finEmp.userId}' and role = 'finance'`);
+    try {
+      expect(await mine(finance, y.claim_id)).toMatchObject({ can_evidence: true, can_reconcile: true, amount: Number(await total(y.claim_id)), claimant_name: expect.any(String) });
+      const path = await file(finance, `ev-${n}`);
+      const attach = (who: Person, at: string) => value<string>(who, "expense_direct_proof($1, $2, 'BANK-41', $3, null, null)", [y.claim_id, today, at]);
+      await expect(attach(finEmp, await file(finEmp, `no-${n}`))).rejects.toThrow(/Finance access has changed/);
+      await expect(attach(hr, await file(hr, `no2-${n}`))).rejects.toThrow(/Only the person/);
+      const evidence = await attach(finance, path);
+      expect(await attach(finance, path)).toBe(evidence);
+      expect(await owed(y.claim_id)).toBe("direct_not_confirmed");
+      expect(await one(`select amount::text as a, payee_employee_id, recorded_by from expense_direct_proofs where id = '${evidence}'`))
+        .toEqual({ a: expect.any(String), payee_employee_id: finEmp.employeeId, recorded_by: finance.userId });
+      expect(await one(`select p.amount = c.total_amount and p.currency = c.currency as same from expense_direct_proofs p join reimbursement_claims c on c.id = p.claim_id where p.id = '${evidence}'`)).toEqual({ same: true });
+      await expect(value(finEmp, "expense_direct_confirm($1, $2)", [y.claim_id, evidence])).rejects.toThrow(/not waiting for you/);
+      expect(await value(finance, "expense_direct_reconcile($1, true, 'Bank statement shows the debit', $2)", [y.claim_id, evidence])).toBe("confirmed");
+    } finally {
+      await db.seed(`update user_roles set revoked_at = null where user_id = '${finEmp.userId}' and role = 'finance'`);
+    }
+    expect(await one(`select count(*)::int as n from expense_payments where claim_id = '${y.claim_id}'`)).toEqual({ n: 1 });
+  });
+
+  const reversedAfterPayment = async (reference: string) => {
+    const x = await held();
+    const proof = await prove(x.claim_id, reference, `${reference}-${n}`);
+    await value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, proof]);
+    const pay = await one<{ id: string; amount: string }>(`select id, amount from expense_payments where claim_id = '${x.claim_id}'`);
+    const prep = await newPerson(COMPANY_AE, "AE", ["finance"]);
+    const rev = await value<string>(prep, "expense_reversal_report($1, $2, $3, 'Bank returned the transfer', $4, null)", [pay.id, pay.amount, today, await file(prep, `${reference}-rev-${n}`)]);
+    await value(finance, "expense_reversal_review($1, 'confirm', 'Statement shows the full return')", [rev]);
+    return { ...x, rev, amount: pay.amount };
+  };
+
+  it("payroll chosen after a reversal stays chosen: no direct payment or recorded payment, and one payroll line", async () => {
+    const other = await claim();
+    await value(ceo, "expense_founder_clear($1, $2)", [other.claim_id, other.version]);
+    const x = await reversedAfterPayment("REF-50");
+    expect(await value(finance, "expense_reversal_repay($1, 'payroll')", [x.rev])).toBe("payroll");
+    expect(await mine(finEmp, x.claim_id)).toMatchObject({ can_reserve: false });
+    await expect(value(finEmp, "expense_direct_reserve($1)", [x.claim_id])).rejects.toThrow(/through payroll/);
+    await expect(value(finance, "expense_record_payment($1, $2, $3, 'AED', 'REF-HAND', null, $4)", [x.claim_id, today, x.amount, await file(finance, `hand-${n}`)])).rejects.toThrow(/through payroll/);
+    expect(await owed(x.claim_id)).toBeNull();
+    const run_ = randomUUID();
+    await run(hr, "insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 9, 2033, $3)", [run_, COMPANY_AE, hr.userId]);
+    await run(hr, "select count(*) from generate_payroll_export_lines($1)", [run_]);
+    await run(hr, "select count(*) from generate_payroll_export_lines($1)", [run_]);
+    expect(await one(`select count(*)::int as n from payroll_export_lines where source_reference_id = '${x.claim_id}'`)).toEqual({ n: 1 });
+    await expect(value(finEmp, "expense_direct_reserve($1)", [x.claim_id])).rejects.toThrow(/through payroll|payroll run/);
+    expect(await one(`select count(*)::int as n from expense_direct_reservations where claim_id = '${x.claim_id}' and status <> 'confirmed'`)).toEqual({ n: 0 });
+  });
+
+  it("direct repayment chosen after a reversal is not handed back to payroll by the claimant; only an independent check changes it", async () => {
+    const x = await reversedAfterPayment("REF-60");
+    expect(await value(finance, "expense_reversal_repay($1, 'direct')", [x.rev])).toBe("direct");
+    expect(await mine(finEmp, x.claim_id)).toMatchObject({ can_release: false, can_unsure: true, can_proof: true });
+    await expect(value(finEmp, "expense_direct_release($1, 'Nothing was paid at all')", [x.claim_id])).rejects.toThrow(/independent Finance/);
+    expect(await owed(x.claim_id)).toBe("direct_not_confirmed");
+    await value(finEmp, "expense_direct_unsure($1, 'Nothing was sent, please check')", [x.claim_id]);
+    expect(await value(finance, "expense_direct_reconcile($1, false, 'Bank shows no debit at all')", [x.claim_id])).toBe("released");
+    expect(await owed(x.claim_id)).toBeNull();
+  });
+
   it("a bank reversal is held until a different Finance person checks it, then repaid by exactly one chosen route", async () => {
     const x = await held();
-    const proof = await prove(x.claim_id, "REF-20", `r-${n}`);
+    const firstProof = `r-${n}`;
+    const proof = await prove(x.claim_id, "REF-20", firstProof);
     await value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, proof]);
     const pay = (await one<{ id: string; amount: string }>(`select id, amount from expense_payments where claim_id = '${x.claim_id}'`));
     const prep = await newPerson(COMPANY_AE, "AE", ["finance"]);
@@ -579,7 +685,11 @@ describe("row 131: a Finance employee's own expense", () => {
     const rev = await report(prep, "10", bank);
     expect(await report(prep, "10", bank)).toBe(rev); // sent twice, recorded once
     expect(await owed(x.claim_id)).toBe("reversal_held");
-    expect(await value(ceo, "fss_collect($1)::text", [finEmp.employeeId]).catch(() => "")).not.toContain(x.claim_id);
+    const known = await claim();
+    await value(ceo, "expense_founder_clear($1, $2)", [known.claim_id, known.version]);
+    const settlement = (await one<{ v: string }>(`select fss_collect('${finEmp.employeeId}')::text as v`)).v;
+    expect(settlement).toContain(known.claim_id);
+    expect(settlement).not.toContain(x.claim_id);
     await expect(value(finance, "expense_record_payment($1, $2, $3, 'AED', 'REF-AGAIN', null, $4)", [x.claim_id, today, pay.amount, await file(finance, `again-${n}`)])).rejects.toThrow(/held for a payment|already recorded/);
     await expect(value(finance, "expense_reversal_repay($1, 'payroll')", [rev])).rejects.toThrow(/not confirmed/);
     for (const who of [prep, finEmp, hr, ceo]) await expect(value(who, "expense_reversal_review($1, 'confirm', 'Statement line checked')", [rev])).rejects.toThrow(/did not report it/);
@@ -604,7 +714,7 @@ describe("row 131: a Finance employee's own expense", () => {
     expect(await one(`select count(*)::int as n, count(*) filter (where reversed_at is null)::int as live, sum(amount) filter (where reversed_at is null)::text as paid from expense_payments where claim_id = '${x.claim_id}'`))
       .toEqual({ n: 2, live: 1, paid: pay.amount });
     expect(await one(`select count(*)::int as n from reimbursement_claims where id = '${x.claim_id}'`)).toEqual({ n: 1 });
-    expect(await value(ceo, "expense_proof_path($1)", [proof])).toContain(`/receipts/r-${n}`);
+    expect(await value(ceo, "expense_proof_path($1)", [proof])).toContain(`/receipts/${firstProof}`);
   });
 });
 

@@ -11,6 +11,7 @@ export function DirectPayment({ load, claimId, today }: { load: Load<DirectClaim
   if (!c) return null;
   const status = c.can_clear ? "Waiting for your approval"
     : c.reversal ? "Held: bank reversal"
+    : c.held && c.unsure ? "Held: the transfer is being checked. Payroll will not pick it up."
     : c.held === "proof_recorded" ? `Waiting for ${c.approver_name ?? "the approver"} to confirm payment`
     : c.held === "reserved" ? "Held for direct payment. Payroll will not pick it up."
     : c.paid ? "Paid directly"

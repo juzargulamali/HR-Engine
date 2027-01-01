@@ -1,7 +1,11 @@
 // LOCAL STACK ONLY (seed/approvals-alerts.sh first; writes to the database it drives). Separate signed-in people complete the
 // approvals and alerts journeys on the built app. SHOTS_DIR=<dir> saves screenshots. Every name here is invented.
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { chromium, newPage, login, psql, BASE } from "./lib.mjs";
+
+const DB = process.env.LOCAL_DB_NAME ?? "hr_local_stack";
 
 const SHOTS = process.env.SHOTS_DIR;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -190,6 +194,9 @@ await until("the manager's one step records both checks", async () => psql("sele
 const claim = psql("select claim_id from expense_items limit 1");
 const finemp = await as("finemp");
 await go(finemp, `/reimbursements/${claim}`);
+// A second tab left open from before: its button must be refused later.
+const staleTab = await as("finemp", { width: 1279, height: 900 });
+await go(staleTab, `/reimbursements/${claim}`);
 await finemp.getByRole("button", { name: "Pay directly instead" }).click();
 await until("the claim is held out of payroll", async () => psql(`select claim_not_owed_reason('${claim}')`) === "direct_not_confirmed");
 await go(finemp, `/reimbursements/${claim}`);
@@ -261,6 +268,9 @@ await go(fin, `/reimbursements/${claim}`);
 check(!(await fin.getByRole("button", { name: "It was reversed" }).count()), "the person who reported it cannot check it");
 await go(finemp, `/reimbursements/${claim}`);
 check(!(await finemp.getByRole("button", { name: "It was reversed" }).count()), "nor can the claimant");
+await go(hr, "/approvals?tab=waiting");
+await go(fin, "/approvals?tab=waiting");
+check(/Check the bank reversal/.test(await main(fin)) && !/Payroll pays it|Include it in a payroll run/.test(await main(fin)), "the reporter sees the reversal waiting with the next Finance person, not with payroll");
 await go(fin2, "/approvals");
 check(/Bank reversal/.test(await main(fin2)), "the second Finance person has it under For me");
 await shot(fin2, "7a-reversal-check-desktop-dark");
@@ -273,6 +283,72 @@ await fin2.getByRole("button", { name: "Pay through payroll" }).click();
 await until("one repayment route, the original payment kept", async () => psql(`select coalesce(claim_not_owed_reason('${claim}'), 'owed')`) === "owed" && psql("select count(*) from expense_payments") === "1" && psql("select count(*) from expense_items") === "1");
 await go(fin2, "/approvals");
 check(!/Pay through payroll/.test(await main(fin2)), "a second route is not offered");
+
+// The claimant cannot take the payroll choice back, on an old tab or a fresh one.
+await staleTab.getByRole("button", { name: "Pay directly instead" }).click();
+await staleTab.waitForTimeout(2000);
+check(psql("select count(*) from expense_direct_reservations where status <> 'confirmed'") === "0", "the old tab cannot start a direct payment after payroll was chosen");
+check(/payroll/i.test(await main(staleTab)), "and it says why");
+staleTab.errors.length = 0;
+await go(finemp, `/reimbursements/${claim}`);
+check(!(await finemp.getByRole("button", { name: "Pay directly instead" }).count()) && /Payroll pays it/.test(await main(finemp)), "the fresh claim page offers no direct payment");
+
+// 8. An uncertain transfer with no proof, then the claimant loses Finance access: independent Finance attaches the bank evidence.
+execFileSync("psql", ["-h", "127.0.0.1", "-U", "postgres", "-d", DB, "-v", "ON_ERROR_STOP=1", "-qf", fileURLToPath(new URL("seed/approvals-alerts-second-claim.sql", import.meta.url))], { env: { ...process.env, PGPASSWORD: process.env.PGPASSWORD ?? "postgres" } });
+const second = psql("select claim_id from expense_items where purpose = 'Fictional courier'");
+await go(ceo, `/reimbursements/${second}`);
+await ceo.getByRole("button", { name: "Confirm purpose and approve" }).click();
+await until("the second claim is cleared", async () => psql(`select stage from expense_items where claim_id = '${second}'`) === "cleared");
+await go(finemp, `/reimbursements/${second}`);
+await finemp.getByRole("button", { name: "Pay directly instead" }).click();
+await finemp.getByText("The transfer failed, was cancelled, or I'm not sure").click();
+await finemp.getByLabel("What happened (it stays held)").fill("The bank screen timed out");
+await finemp.getByRole("button", { name: "Keep held for Finance" }).click();
+await until("reported uncertain before any proof, still held", async () => psql(`select claim_not_owed_reason('${second}')`) === "direct_not_confirmed" && psql(`select count(*) from expense_direct_proofs where claim_id = '${second}'`) === "0");
+psql("update user_roles set revoked_at = now() where user_id = '00000000-0000-4000-8000-0000000000b2' and role = 'finance'");
+await go(fin, "/approvals");
+const payments = fin.getByTestId("direct-expenses");
+check(/Reserved for AED ?55[.0]* to Felix Ledger/.test(await payments.innerText()) && /Do not mark it unpaid/.test(await payments.innerText()), "the reviewer sees the payee, the amount and what to do");
+await payments.getByText("Attach bank evidence").click();
+await payments.getByLabel("Date paid").fill(psql("select leave_local_today('AE')"));
+await payments.getByLabel("Bank or payment reference").fill("TEST-BANK-7");
+await payments.getByLabel("Bank evidence of the transfer").setInputFiles(pdf("bank statement line"));
+await payments.getByRole("button", { name: "Attach evidence" }).click();
+await until("the evidence is attached and it is still held", async () => psql(`select count(*) from expense_direct_proofs where claim_id = '${second}'`) === "1" && psql(`select claim_not_owed_reason('${second}')`) === "direct_not_confirmed");
+await go(fin, "/approvals");
+await shot(fin, "8a-reconcile-with-evidence-desktop-dark");
+const finPhone = await as("fin", phone, "light");
+await go(finPhone, "/approvals"); await shot(finPhone, "8b-reconcile-with-evidence-phone-light"); await fits(finPhone, "reconcile, phone");
+await fin.getByTestId("direct-expenses").getByLabel("What you checked").fill("The bank statement shows the debit");
+await fin.getByTestId("direct-expenses").getByRole("button", { name: "It was paid" }).click();
+await until("recorded as paid once", async () => psql(`select claim_not_owed_reason('${second}')`) === "paid_directly" && psql(`select count(*) from expense_payments where claim_id = '${second}'`) === "1" && psql(`select count(*) from payroll_export_lines where source_reference_id = '${second}'`) === "0");
+await go(fin, "/approvals?tab=reviewed");
+check(/TEST-BANK-7/.test(await main(fin)), "the completed payment is in Reviewed");
+await go(fin, "/approvals?tab=waiting");
+check(!new RegExp("AED ?55").test(await main(fin)), "and not under Waiting on others");
+psql("update user_roles set revoked_at = null where user_id = '00000000-0000-4000-8000-0000000000b2' and role = 'finance'");
+
+// 9. A substitute with temporary HR cover may only move the sole HR employee's overdue leave.
+await go(cto, "/approvals");
+const ctoBefore = await count(cto);
+await go(fin, "/approvals");
+execFileSync("psql", ["-h", "127.0.0.1", "-U", "postgres", "-d", DB, "-v", "ON_ERROR_STOP=1", "-qf", fileURLToPath(new URL("seed/approvals-alerts-second-hr-leave.sql", import.meta.url))], { env: { ...process.env, PGPASSWORD: process.env.PGPASSWORD ?? "postgres" } });
+psql("insert into user_roles (user_id, role, company_id) values ('00000000-0000-4000-8000-0000000000b1', 'hr_admin', '00000000-0000-4000-8000-00000000a001')");
+await go(fin, "/approvals");
+const substitute = fin.getByTestId("founder-cover");
+check(await substitute.count() === 1 && /Hana Resources/.test(await substitute.innerText()), "the substitute is offered the move");
+check(!/Hana Resources/.test(await fin.locator("#delayed-leave").innerText().catch(() => "")), "and is not offered the decision");
+const finWith = await count(fin);
+await shot(fin, "9a-substitute-move-desktop-dark");
+await substitute.locator("summary").click();
+await substitute.getByLabel("Why").fill("Both away this week");
+await substitute.getByRole("button", { name: "Move the decision" }).click();
+await until("moved to the other founder", async () => psql("select count(*) from approvals a join leave_requests r on r.id = a.entity_id where r.employee_id = '00000000-0000-4000-8000-0000000000e2' and a.decision = 'pending' and a.approver_id = '00000000-0000-4000-8000-0000000000b3'") === "2");
+await go(fin, "/approvals");
+check((await count(fin)) === finWith - 1, "the substitute's count drops by one");
+await go(cto, "/approvals");
+check((await count(cto)) === ctoBefore + 1, "the new reviewer has exactly one more item");
+psql("delete from user_roles where user_id = '00000000-0000-4000-8000-0000000000b1' and role = 'hr_admin'");
 
 const errors = Object.entries(people).flatMap(([k, p]) => p.errors.map((e) => `${k} ${e}`));
 check(errors.length === 0, `no console or page errors${errors.length ? `: ${errors.slice(0, 5).join(" | ")}` : ""}`);

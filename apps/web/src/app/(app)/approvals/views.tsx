@@ -8,7 +8,8 @@ import { momentDateText } from "@/lib/format/business-date";
 import { ReviewNext } from "./review-next";
 import { loadWorkOversight } from "@/lib/approvals/oversight-work";
 import { loadPayChangeApprovals } from "../employees/[id]/pay-change-approvals";
-import { loadSimplification, simplificationFailed } from "@/lib/approvals/simplification";
+import { loadDirectClaims, loadSimplification, simplificationFailed } from "@/lib/approvals/simplification";
+import { money } from "@/lib/expenses/data";
 import { WaitingTable, waitingOnOthers, type WaitingRow } from "./simplification-sections";
 import { logServerError } from "@/lib/log";
 import { loadMyWaitingRequests, waitingAgeText, type WaitingSource } from "@/lib/my-day/waiting";
@@ -60,7 +61,7 @@ export async function MyRequestsView({ supabase, employeeId }: { supabase: Clien
   if (!employeeId) return <Card><CardContent><EmptyState dense title="No employee record is linked to this account." description="Requests you send are listed here once one is." /></CardContent></Card>;
   const [waiting, extra] = await Promise.all([loadMyWaitingRequests(supabase, employeeId), loadSimplification(supabase)]);
   const ownFinish = extra.ownFinish.state === "ok" ? extra.ownFinish.data.items.filter((i) => i.mine && (i.status === "waiting_approval" || i.status === "approved_held")) : [];
-  const ownDirect = extra.direct.state === "ok" ? extra.direct.data.filter((c) => c.mine && c.held) : [];
+  const ownDirect = extra.direct.state === "ok" ? extra.direct.data.filter((c) => c.mine && (c.held || c.reversal)) : [];
   const keys = Object.keys(SOURCES) as WaitingSource[];
   const failed = keys.filter((k) => waiting[k].status === "error");
   const rows = keys.flatMap((k) => {
@@ -78,7 +79,7 @@ export async function MyRequestsView({ supabase, employeeId }: { supabase: Clien
       {ownFinish.length + ownDirect.length > 0 ? (
         <Card><CardContent><ul className="space-y-2 text-sm">
           {ownFinish.map((i) => <li key={i.id}><Link className="font-semibold text-primary hover:underline" href="/attendance">Your finish time</Link>: {i.status === "approved_held" ? `approved, not applied yet. ${i.hold_reason ?? ""}` : `waiting for ${i.approvers || "someone who can check it"}`}</li>)}
-          {ownDirect.map((c) => <li key={c.claim_id}><Link className="font-semibold text-primary hover:underline" href={`/reimbursements/${c.claim_id}`}>Expense paid directly</Link>: {c.held === "proof_recorded" ? `waiting for ${c.approver_name ?? "the approver"} to confirm payment` : "held for your payment and proof"}</li>)}
+          {ownDirect.map((c) => <li key={c.claim_id}><Link className="font-semibold text-primary hover:underline" href={`/reimbursements/${c.claim_id}`}>Expense paid directly</Link>: {c.reversal ? "the bank reversal is being settled" : c.unsure || c.reconcile_reason ? "held while Finance checks the transfer" : c.held === "proof_recorded" ? `waiting for ${c.approver_name ?? "the approver"} to confirm payment` : "held for your payment and proof"}</li>)}
         </ul></CardContent></Card>
       ) : null}
       {rows.length === 0 && failed.length === 0 && ownFinish.length + ownDirect.length === 0 ? <Card><CardContent><EmptyState dense title="Nothing you sent is waiting." description="Leave, claims and Recovery Leave you send appear here until decided." /></CardContent></Card> : null}
@@ -110,12 +111,23 @@ const DECIDED: Record<string, string> = { approved: "Approved", rejected: "Rejec
 
 /** The last approval steps this person decided, with the reason they wrote, unchanged. Payroll and expense decisions live on their own records. */
 export async function ReviewedView({ supabase, userId, timeZone, payrollLink }: { supabase: Client; userId: string; timeZone: string; payrollLink?: boolean }) {
-  const { data, error } = await supabase.from("approvals").select("id, entity_type, entity_id, decision, decided_at, comments").eq("approver_id", userId).neq("decision", "pending").order("decided_at", { ascending: false }).limit(50);
+  const [{ data, error }, direct] = await Promise.all([
+    supabase.from("approvals").select("id, entity_type, entity_id, decision, decided_at, comments").eq("approver_id", userId).neq("decision", "pending").order("decided_at", { ascending: false }).limit(50),
+    loadDirectClaims(supabase),
+  ]);
+  const paid = direct.state === "ok" ? direct.data.filter((c) => c.paid && !c.reversal) : [];
   if (error) {
     logServerError({ route: "/approvals", operation: "load reviewed approvals" }, error);
     return <LoadError what="your past decisions" retryHref="/approvals?tab=reviewed" />;
   }
   return (
+    <>
+    {direct.state === "failed" ? <LoadError what="completed direct payments" retryHref="/approvals?tab=reviewed" /> : null}
+    {paid.length > 0 ? (
+      <Card data-testid="paid-directly"><CardContent><p className="pb-2 text-sm font-semibold">Paid directly</p><ul className="space-y-2 text-sm [overflow-wrap:anywhere]">
+        {paid.map((c) => <li key={c.claim_id}><Link className="font-semibold text-primary hover:underline" href={`/reimbursements/${c.claim_id}`}>{c.claimant_name}, {money(c.currency, c.amount)}</Link>{c.reference ? `, reference ${c.reference}` : ""}</li>)}
+      </ul></CardContent></Card>
+    ) : null}
     <Card>
       <CardContent>
         {(data ?? []).length === 0 ? (
@@ -143,6 +155,7 @@ export async function ReviewedView({ supabase, userId, timeZone, payrollLink }: 
         </p>
       </CardContent>
     </Card>
+    </>
   );
 }
 
