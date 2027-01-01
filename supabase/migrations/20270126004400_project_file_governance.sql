@@ -106,6 +106,28 @@ begin
                     from proj_file_assignees a where a.project_id = p_project and a.removed_at is null), '[]'::jsonb);
 end $$;
 
+
+-- Who the manager may add: a name search (at least two letters, at most 20 answers) over ACTIVE employees of any company, excluding people already on the project or already assigned. It returns a display name and
+-- the company's name only: no e-mail, number, pay, manager or status. Manager only. This is the one place this row reads `employees`, and only to say who is employed and where.
+create or replace function proj_file_assignee_candidates(p_project uuid, p_query text)
+returns table (user_id uuid, name text, company text) language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_q text := btrim(coalesce(p_query, ''));
+begin
+  perform proj_require_user();
+  if not proj_can_manage(p_project) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if length(v_q) < 2 then return; end if;
+  return query
+    select e.user_id, proj_display_name(e.user_id), c.legal_name
+      from employees e
+      join companies c on c.id = e.company_id
+     where e.user_id is not null and e.deleted_at is null and e.employment_status = 'active'
+       and proj_file_person_eligible(e.user_id)
+       and proj_display_name(e.user_id) ilike '%' || replace(replace(replace(v_q, '\', '\\'), '%', '\%'), '_', '\_') || '%'
+       and not exists (select 1 from proj_project_members m where m.project_id = p_project and m.user_id = e.user_id and m.removed_at is null)
+       and not exists (select 1 from proj_file_assignees a where a.project_id = p_project and a.user_id = e.user_id and a.removed_at is null)
+     order by 2 limit 20;
+end $$;
+
 -- Restated from 20270124000500 with ONE change (marked): the caller's own company access is also met by an active file assignment on a project of that company. This is the narrow answer to the
 -- same-company eligibility rule for FILES ONLY: it grants no Projects or Sales access, no project role and no directory. The pilot listing, the company switch and the record list still apply.
 create or replace function file_integration_enabled(p_company_id uuid)
@@ -293,8 +315,8 @@ end $$;
 revoke all on function proj_file_events_frozen(), proj_files_completed_freeze() from public, anon, authenticated;
 revoke all on function proj_file_person_eligible(uuid), proj_file_assignee_active(uuid, uuid), proj_file_assignee_active(uuid) from public, anon, authenticated;
 grant execute on function proj_file_assignee_active(uuid) to authenticated;
-revoke all on function proj_file_assignee_set(uuid, uuid, boolean, text), proj_file_assignees_list(uuid), proj_files_removal_impact(uuid, uuid[]), proj_files_removed_list(uuid) from public, anon;
-grant execute on function proj_file_assignee_set(uuid, uuid, boolean, text), proj_file_assignees_list(uuid), proj_files_removal_impact(uuid, uuid[]), proj_files_removed_list(uuid) to authenticated;
+revoke all on function proj_file_assignee_candidates(uuid, text), proj_file_assignee_set(uuid, uuid, boolean, text), proj_file_assignees_list(uuid), proj_files_removal_impact(uuid, uuid[]), proj_files_removed_list(uuid) from public, anon;
+grant execute on function proj_file_assignee_candidates(uuid, text), proj_file_assignee_set(uuid, uuid, boolean, text), proj_file_assignees_list(uuid), proj_files_removal_impact(uuid, uuid[]), proj_files_removed_list(uuid) to authenticated;
 revoke all on function proj_file_restore(uuid, uuid, text) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then

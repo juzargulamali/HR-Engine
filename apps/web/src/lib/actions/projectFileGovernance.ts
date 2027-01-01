@@ -70,6 +70,16 @@ export async function restoreProjectFile(projectId: string, fileId: string): Pro
   return { error: RESTORE_MESSAGES[out.reason ?? "unreadable"] ?? RESTORE_MESSAGES.unreadable! };
 }
 
+export type Colleague = { userId: string; name: string; company: string };
+/** D4: search active colleagues of any company by name (two letters at least). Manager only; a name and a company are all that comes back. A failed search says so. */
+export async function findFileColleagues(projectId: string, query: string): Promise<R<{ people: Colleague[] }>> {
+  if (!uuid.safeParse(projectId).success) return { error: "Missing project." };
+  if (query.trim().length < 2) return { error: null, people: [] };
+  const { data, error } = await (await db()).rpc("proj_file_assignee_candidates", { p_project: projectId, p_query: query.trim().slice(0, 60) });
+  if (error) return { error: "The search could not be done just now. Try again." };
+  return { error: null, people: ((data ?? []) as { user_id: string; name: string | null; company: string | null }[]).map((r) => ({ userId: r.user_id, name: r.name ?? "Unnamed", company: r.company ?? "" })) };
+}
+
 /** D4: let an active employee of any company work on this project's files, or stop. The Project Manager only; the reason is kept in the history. */
 export async function setFileAssignee(projectId: string, userId: string, active: boolean, reason?: string): Promise<R> {
   if (!uuid.safeParse(projectId).success || !uuid.safeParse(userId).success) return { error: "Choose a person first." };

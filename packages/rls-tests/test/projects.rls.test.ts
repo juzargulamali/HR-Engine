@@ -217,7 +217,7 @@ describe("Projects & Tasks", () => {
       );
       // The one deliberate exception (Phase 2 follow-up): a site-only technician must be an ACTIVE EMPLOYEE of the company, and Projects has no other source for that.
       // Exactly these two functions may read `employees`, and only to test who is employed (see the next test); nothing else in HR is touched.
-      const allowed = new Set(["proj_site_technician_eligible", "proj_site_technician_candidates", "proj_file_person_eligible"]);      // row 132 (D4): a file assignee must be an ACTIVE EMPLOYEE; the same status-only read, internal (no caller can run it)
+      const allowed = new Set(["proj_site_technician_eligible", "proj_site_technician_candidates", "proj_file_person_eligible", "proj_file_assignee_candidates"]);      // row 132 (D4): a file assignee must be an ACTIVE EMPLOYEE; the same status-only read, internal (no caller can run it)
       expect(rows.map((r) => r.proname).filter((n) => !allowed.has(n))).toEqual([]);
       const mgr = await admin<{ proname: string }>(`select proname from pg_proc where pronamespace = 'public'::regnamespace and proname like 'proj\\_%' and prosrc ~* 'manager_id'`);
       expect(mgr).toHaveLength(0);

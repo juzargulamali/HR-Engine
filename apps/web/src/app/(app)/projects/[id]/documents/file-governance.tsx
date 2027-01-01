@@ -10,7 +10,7 @@ import { AssigneeControls, RestoreFileButton } from "./file-governance-client";
  * The Project Manager's view of who may work on the files (colleagues from any company) and of the files that were removed and can come back. Shown to the manager only; a failed read says it could not load.
  * Reading is done as the signed-in person, so the database decides (proj_file_assignees_list / proj_files_removed_list answer the manager only).
  */
-export async function FileGovernancePanel({ projectId, people, finished }: { projectId: string; people: { id: string; name: string }[]; finished: boolean }) {
+export async function FileGovernancePanel({ projectId, finished }: { projectId: string; finished: boolean }) {
   const supabase = (await createClient()) as unknown as SupabaseClient;       // the two functions are new in row 132 and not in the generated types yet
   const [removed, assignees] = await Promise.all([listRemovedFiles(projectId), supabase.rpc("proj_file_assignees_list", { p_project: projectId })]);
   const assigned = ((assignees.data ?? []) as { user_id: string; name: string | null; eligible: boolean }[]).map((a) => ({ id: a.user_id, name: a.name ?? "Unnamed", eligible: a.eligible }));
@@ -20,7 +20,7 @@ export async function FileGovernancePanel({ projectId, people, finished }: { pro
         hint={<>They stop being able to open files as soon as you stop them, when they leave the company, or when their account is deactivated. Site-only technicians are handled from the assignment, not here.</>}>
         {assignees.error ? <LoadError what="the people working on files" retryHref={`/projects/${projectId}/documents`} note="This is not an empty list." />
           : finished ? <Muted>This project is finished. No one can be added.</Muted>
-          : <AssigneeControls projectId={projectId} people={people} assigned={assigned} />}
+          : <AssigneeControls projectId={projectId} assigned={assigned} />}
       </Panel>
       <Panel title="Removed files" description="Only you can remove or restore files. A removed file is kept and can come back while the project is open.">
         {removed.error !== null ? <LoadError what="the removed files" retryHref={`/projects/${projectId}/documents`} note="This is not an empty list." />

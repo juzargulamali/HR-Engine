@@ -145,6 +145,22 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
     await admin(`update proj_completions set reopened_at = now() where file_id = '${f}'`);
   });
 
+  it("D4: the manager can search for a colleague of any company by name; the search is manager-only, returns name and company only, and leaves out people already on the project or assigned", async () => {
+    const rows = async (u: string, q: string) => (await db.asUserCommit(u, async (query) => (await query(`select * from proj_file_assignee_candidates('${P}', '${q}')`)).rows)) as Row[];
+    await admin(`update profiles set full_name = 'Fictional Stranger' where id = '${U.stranger}'`);
+    await admin(`update proj_file_assignees set removed_at = now(), removed_by = '${U.pm}' where project_id = '${P}' and user_id = '${U.stranger}' and removed_at is null`);
+    const found = await rows(U.pm, "Stranger");
+    expect(found.map((r) => r.user_id)).toEqual([U.stranger]);
+    expect(Object.keys(found[0]!).sort()).toEqual(["company", "name", "user_id"]);      // no e-mail, number, pay or status
+    expect(found[0]!.company).toBe("Fictional Poland");
+    expect(await rows(U.pm, "S")).toEqual([]);                                           // at least two letters
+    expect(await rows(U.pm, "%%")).toEqual([]);                                          // a wildcard is text, not a pattern
+    await expect(rows(U.member, "Stranger")).rejects.toThrow(/Not allowed/);
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`);
+    expect(await rows(U.pm, "Stranger")).toEqual([]);                                    // already assigned
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', false)`);
+  });
+
   // ---- D5 ----
   it("D5: the manager picks files for one assignment; the technician reads only those, read-only, and only while it lasts", async () => {
     const a = await cloud("for-tech.pdf"); const b = await cloud("not-for-tech.pdf");

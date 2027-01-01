@@ -14,7 +14,7 @@ vi.mock("@/lib/m365/workingPolicy", () => ({ projectFilePolicy: h.policy }));
 vi.mock("@/lib/m365/service", () => ({ isUnderRoot: async () => true, verifyWorkspaceRoot: async () => null }));
 vi.mock("@/lib/m365/restoreState", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/restoreState")>()), providerStateOf: h.state }));
 
-import { getRemovalImpact, listRemovedFiles, openSiteFile, restoreProjectFile, selectSiteFiles, setFileAssignee } from "./projectFileGovernance";
+import { findFileColleagues, getRemovalImpact, listRemovedFiles, openSiteFile, restoreProjectFile, selectSiteFiles, setFileAssignee } from "./projectFileGovernance";
 
 const liveRt = () => ({ deps: { driveId: "d1", port: {}, store: { getWorkspace: async () => ({ id: "w", driveRef: "d1", rootItemId: "root", pathKey: "k" }) } } });
 beforeEach(() => { Object.values(h).forEach((m) => m.mockReset()); h.rpcUser.mockResolvedValue({ data: [], error: null }); h.runtime.mockResolvedValue(liveRt()); });
@@ -70,6 +70,15 @@ describe("project file governance actions", () => {
     h.rpcUser.mockResolvedValueOnce({ data: {}, error: null });
     expect(await setFileAssignee(P, U, true, "  cover  ")).toEqual({ error: null });
     expect(h.rpcUser).toHaveBeenLastCalledWith("proj_file_assignee_set", { p_project: P, p_user: U, p_active: true, p_reason: "cover" });
+  });
+
+  it("searching for a colleague needs two letters, passes only the search text, and a failed search says so", async () => {
+    expect(await findFileColleagues(P, " a ")).toEqual({ error: null, people: [] }); expect(h.rpcUser).not.toHaveBeenCalled();
+    h.rpcUser.mockResolvedValueOnce({ data: [{ user_id: U, name: "Fictional Ada", company: "Fictional Poland" }], error: null });
+    expect(await findFileColleagues(P, "Ada")).toEqual({ error: null, people: [{ userId: U, name: "Fictional Ada", company: "Fictional Poland" }] });
+    expect(h.rpcUser).toHaveBeenLastCalledWith("proj_file_assignee_candidates", { p_project: P, p_query: "Ada" });
+    h.rpcUser.mockResolvedValueOnce({ data: null, error: { message: "x" } });
+    expect(await findFileColleagues(P, "Ada")).toEqual({ error: "The search could not be done just now. Try again." });
   });
 
   describe("D5 site technician opens a selected file", () => {
