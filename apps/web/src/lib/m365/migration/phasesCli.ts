@@ -15,13 +15,15 @@ import { fixtureTarget, simulatedTarget, type CliHooks, type CliTarget } from ".
 import { liveGate, liveTargetFromEnv, type LiveTarget } from "./live";
 import type { MigrationDeps, SourcePort } from "./migrate";
 import type { RecordFacts } from "./validity";
+import { setupMatrix, type Probe } from "../setup-matrix";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
-const WORDS = ["inventory", "transfer", "transition", "verify", "retention"] as const;
+const WORDS = ["readiness", "inventory", "transfer", "transition", "verify", "retention"] as const;
 type Word = typeof WORDS[number];
 const KNOWN = new Set(["--target", "--inventory", "--objects", "--checkpoint", "--evidence", "--access-policy", "--source-listing", "--sim-state", "--record-facts", "--manifest", "--approval", "--ledger", "--transition-verified-at", "--cutover-accepted-at", "--concurrency"]);
 const write = (file: string, data: unknown) => { const tmp = `${file}.tmp`; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, file); };
 
-export type PhaseHooks = CliHooks & { now?: () => Date; live?: () => Promise<LiveTarget> };
+export type PhaseHooks = CliHooks & { now?: () => Date; live?: () => Promise<LiveTarget>; readiness?: { admin: Pick<SupabaseClient, "rpc" | "from">; tenantId: string; probe?: Probe } };
 
 export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promise<number> {
   const log = hooks.log ?? ((l: string) => console.log(l));
@@ -35,6 +37,22 @@ export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promi
     f.set(a, v); i++;
   }
   const now = hooks.now?.() ?? new Date();
+
+  // ---- readiness: the owner's READ-ONLY check of the three-company by three-group setup before the one storage switch. It reads the companies and the approved destinations and prints fixed words and counts.
+  // It changes nothing, never turns the switch on and contacts no Microsoft service unless a probe is supplied by the caller (this command supplies none, so "effective access" stays "not checked").
+  if (word === "readiness") {
+    let admin = hooks.readiness?.admin; const tenantId = hooks.readiness?.tenantId ?? env.M365_TENANT_ID;
+    if (!admin) {
+      if (!env.M365_MIGRATE_SUPABASE_URL || !env.M365_MIGRATE_SUPABASE_SERVICE_KEY) { log("Refused: readiness needs M365_MIGRATE_SUPABASE_URL and M365_MIGRATE_SUPABASE_SERVICE_KEY (a read of the database you point it at)."); return 2; }
+      const { createClient } = await import("@supabase/supabase-js");
+      admin = createClient(env.M365_MIGRATE_SUPABASE_URL, env.M365_MIGRATE_SUPABASE_SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }) as unknown as Pick<SupabaseClient, "rpc" | "from">;
+    }
+    if (!tenantId) { log("Refused: M365_TENANT_ID is needed to tell a destination of another tenant."); return 2; }
+    const m = await setupMatrix(admin, { tenantId }, undefined, hooks.readiness?.probe);
+    log(JSON.stringify({ configuredReady: m.configuredReady, effectiveAccess: m.effective, readyToSwitch: m.readyToSwitch, storageMode: m.mode, cells: m.cells.map((c) => `${c.group}:${c.state}:${c.effective}`), blockers: m.blockers }));
+    log("This is a READ-ONLY report. Nothing was changed and the storage switch was not touched.");
+    return m.readyToSwitch ? 0 : 1;
+  }
 
   // ---- retention report: needs no target at all; reads two files and prints a report. It cannot delete.
   if (word === "retention") {
