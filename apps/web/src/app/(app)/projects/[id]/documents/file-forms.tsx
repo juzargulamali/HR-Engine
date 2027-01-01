@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { FILE_PURPOSES } from "@/lib/projects/file-purposes";
 import { CRM_ALLOWED_FILE_SUMMARY, validateCrmFileMeta } from "@enginious-hr/domain";
 import { addProjectLink, finalizeProjectUpload, getProjectFileUrl, prepareProjectUpload, removeProjectFile } from "@/lib/actions/projectsFiles";
+import { getRemovalImpact } from "@/lib/actions/projectFileGovernance";
 import { sendPrepared } from "@/lib/m365/send-prepared";
 import { ActionForm, Field } from "@/components/sales/action-form";
 import { Alert } from "@/components/ui/alert";
@@ -139,24 +140,40 @@ export function OpenFileButton({ fileId }: { fileId: string }) {
   );
 }
 
-export function RemoveFileButton({ fileId, label }: { fileId: string; label: string }) {
+export function RemoveFileButton({ projectId, fileId, label }: { projectId: string; fileId: string; label: string }) {
   const router = useRouter();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!confirm) return <Button type="button" size="sm" variant="ghost" aria-label={`Remove ${label}`} onClick={() => setConfirm(true)}>Remove</Button>;
+  const [blocked, setBlocked] = useState<string[]>([]);
+  if (!confirm) return (
+    <Button type="button" size="sm" variant="ghost" aria-label={`Remove ${label}`} disabled={busy} onClick={async () => {
+      // What removing it would affect, read first. A file in use is refused by the database anyway; this tells the manager why before they try.
+      setBusy(true); setError(null);
+      const i = await getRemovalImpact(projectId, [fileId]);
+      setBusy(false);
+      if (i.error !== null) return setError(i.error);
+      setBlocked(i.impact[0]?.blockedBy ?? []);
+      setConfirm(true);
+    }}>{busy ? "Checking…" : "Remove"}</Button>
+  );
   return (
-    <span className="inline-flex flex-col items-start gap-1">
+    <span className="inline-flex max-w-64 flex-col items-start gap-1">
+      {blocked.length > 0
+        ? <span role="status" className="text-os-ui text-muted-foreground">This file is used by {blocked.join(", ")}, so it cannot be removed.</span>
+        : <span role="status" className="text-os-ui text-muted-foreground">It leaves the project and any outside share or site technician access ends. You can restore it later.</span>}
       <span className="inline-flex gap-1">
-        <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={async () => {
-          setBusy(true);
-          setError(null);
-          const res = await removeProjectFile(fileId);
-          setBusy(false);
-          if (res.error) return setError(res.error);
-          router.refresh();
-        }}>{busy ? "Removing…" : "Confirm remove"}</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(false)}>Keep</Button>
+        {blocked.length === 0 ? (
+          <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={async () => {
+            setBusy(true);
+            setError(null);
+            const res = await removeProjectFile(fileId);
+            setBusy(false);
+            if (res.error) return setError(res.error);
+            router.refresh();
+          }}>{busy ? "Removing…" : "Confirm remove"}</Button>
+        ) : null}
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(false)}>{blocked.length === 0 ? "Keep" : "Close"}</Button>
       </span>
       {error ? <span role="alert" className="text-os-ui text-destructive">{error}</span> : null}
     </span>

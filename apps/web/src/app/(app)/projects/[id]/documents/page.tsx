@@ -21,6 +21,7 @@ import { formatDate, formatDateTime, todayIso } from "@/lib/projects/format";
 import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 import { AddFileForms, OpenFileButton, RemoveFileButton } from "./file-forms";
+import { FileGovernancePanel } from "./file-governance";
 import { IssueTimelineForm, RecordAcceptedForm, RecordSentForm } from "./plan-forms";
 import { ClientTimelinePicker, type PickerRow } from "./client-timeline-picker";
 import { ClientTimelineTaskPicker, type TaskPickRow } from "./client-timeline-task-picker";
@@ -94,6 +95,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
     <div className="space-y-6">
       <SalesInputsPanel projectId={id} isPm={view.project.pm_user_id === ctx.userId} retryHref={`/projects/${id}/documents`} />
       <div className="space-y-4 empty:hidden"><Fm1JobFolderSlot kind="project" scopeId={id} /><Fm2ProjectFiles projectId={id} people={view.people.map((p) => ({ id: p.user_id, name: p.full_name ?? "Unnamed" }))} files={files.filter((f) => f.id).map((f) => ({ id: f.id, name: f.label || f.original_name || "File" }))} /></div>
+      {view.canManage ? <FileGovernancePanel projectId={id} people={view.people.map((p) => ({ id: p.user_id, name: p.full_name ?? "Unnamed" }))} finished={finished} /> : null}
       <Panel title="Project files" description="Private to this project's members and founders. Not part of the client timeline."
         hint={<>Files are checked before they become available, and every download re-checks that you still have access. Restricted files are visible to the Project Manager only. Commercial documents belong in Sales &amp; CRM, not here.</>}>
         {filesFailed ? (
@@ -106,7 +108,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
             <TableBody>
               {files.map((f) => {
                 const name = f.label || f.original_name || f.url || "Untitled";
-                const mayRemove = !finished && (f.uploaded_by === ctx.userId || view.canManage);
+                const mayRemove = !finished && view.canManage;                       // D6: members add, open and edit; only the manager removes
                 return (
                   <TableRow key={f.id}>
                     <TableCell className="min-w-48">
@@ -123,7 +125,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
                     <TableCell>
                       <div className="flex flex-wrap items-start justify-end gap-1">
                         <OpenFileButton fileId={f.id} />
-                        {mayRemove ? <RemoveFileButton fileId={f.id} label={name} /> : null}
+                        {mayRemove ? <RemoveFileButton projectId={id} fileId={f.id} label={name} /> : null}
                       </div>
                     </TableCell>
                   </TableRow>

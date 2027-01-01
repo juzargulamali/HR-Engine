@@ -24,7 +24,7 @@ $$;
 
 -- Append-only history of file governance actions (who, what, when). No file content, no name of a person in free text.
 create table if not exists proj_file_events (
-  id          bigint generated always as identity primary key,
+  id          uuid primary key default gen_random_uuid(),
   project_id  uuid not null references proj_projects(id) on delete cascade,
   file_id     uuid,                                    -- no foreign key: the history outlives the row
   actor_id    uuid references auth.users(id),
@@ -165,7 +165,7 @@ begin
   if auth.uid() is null then return new; end if;
   select company_id into v_company from proj_projects where id = new.project_id;
   if not (proj_is_founder(v_company) or proj_is_active_member(new.project_id)
-          or (tg_table_name = 'proj_files' and new.kind = 'cloud' and not new.restricted and proj_file_assignee_active(new.project_id))) then   -- CHANGED (row 132, D4)
+          or (tg_table_name = 'proj_files' and to_jsonb(new) ->> 'kind' = 'cloud' and not coalesce((to_jsonb(new) ->> 'restricted')::boolean, true) and proj_file_assignee_active(new.project_id))) then   -- CHANGED (row 132, D4)
     raise exception 'Only the people on this project can add files or links to it' using errcode = '42501';
   end if;
   return new;
@@ -290,6 +290,7 @@ begin
                     from proj_files f where f.project_id = p_project and f.deleted_at is not null and f.deleted_by is not null limit 200), '[]'::jsonb);
 end $$;
 
+revoke all on function proj_file_events_frozen(), proj_files_completed_freeze() from public, anon, authenticated;
 revoke all on function proj_file_person_eligible(uuid), proj_file_assignee_active(uuid, uuid), proj_file_assignee_active(uuid) from public, anon, authenticated;
 grant execute on function proj_file_assignee_active(uuid) to authenticated;
 revoke all on function proj_file_assignee_set(uuid, uuid, boolean, text), proj_file_assignees_list(uuid), proj_files_removal_impact(uuid, uuid[]), proj_files_removed_list(uuid) from public, anon;

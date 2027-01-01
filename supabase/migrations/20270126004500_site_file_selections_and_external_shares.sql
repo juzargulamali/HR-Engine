@@ -339,3 +339,4 @@ do $$ begin
                               proj_file_share_withdraw(uuid, uuid, text), proj_file_share_revoked(uuid, uuid), proj_file_shares_to_revoke(uuid) to service_role;
   end if;
 end $$;
+revoke all on function proj_files_end_shares() from public, anon, authenticated;

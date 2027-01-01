@@ -217,7 +217,7 @@ describe("Projects & Tasks", () => {
       );
       // The one deliberate exception (Phase 2 follow-up): a site-only technician must be an ACTIVE EMPLOYEE of the company, and Projects has no other source for that.
       // Exactly these two functions may read `employees`, and only to test who is employed (see the next test); nothing else in HR is touched.
-      const allowed = new Set(["proj_site_technician_eligible", "proj_site_technician_candidates"]);
+      const allowed = new Set(["proj_site_technician_eligible", "proj_site_technician_candidates", "proj_file_person_eligible"]);      // row 132 (D4): a file assignee must be an ACTIVE EMPLOYEE; the same status-only read, internal (no caller can run it)
       expect(rows.map((r) => r.proname).filter((n) => !allowed.has(n))).toEqual([]);
       const mgr = await admin<{ proname: string }>(`select proname from pg_proc where pronamespace = 'public'::regnamespace and proname like 'proj\\_%' and prosrc ~* 'manager_id'`);
       expect(mgr).toHaveLength(0);
@@ -1033,10 +1033,11 @@ describe("Projects & Tasks", () => {
       const pol = await admin<Row>(`select policyname from pg_policies where schemaname = 'storage' and (qual ilike '%proj-%' or with_check ilike '%proj-%')`);
       expect(pol).toHaveLength(0);
     });
-    it("removes only your own file (or any, as PM), and keeps completion evidence in place", async () => {
+    it("removes a file only as the Project Manager (decision D6, row 132: members add and open, they do not remove), and keeps completion evidence in place", async () => {
       const [f] = await admin<Row>(`select id from proj_files where project_id = '${P1}' and kind = 'link' and label = 'Moodboard'`);
-      await fails(U.member2, `select proj_remove_file('${f.id}')`, /Only the person who added it/);
-      await commit(U.member, `select proj_remove_file('${f.id}')`);
+      await fails(U.member2, `select proj_remove_file('${f.id}')`, /Only the Project Manager can remove/);
+      await fails(U.member, `select proj_remove_file('${f.id}')`, /Only the Project Manager can remove/);      // the person who added it may not either
+      await commit(U.pm, `select proj_remove_file('${f.id}')`);
       expect(await q(U.member, `select 1 from proj_files where id = '${f.id}'`)).toHaveLength(0);
     });
   });
