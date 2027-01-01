@@ -378,8 +378,9 @@ Module roles of these personas in the Sales, Projects and Budget seeds are as de
 * Merged to `main` as `d035b26c7c00d6bfaedd88e5191e350586f2543c` (tree `3522332fe11f59fe1c2ebfcf9832f99c8f4a92eb`). This replaces the "draft" wording above for that pull request; those lines are kept as history.
 * Main CI run 53115819553 passed on attempt 1. Vercel Production completed 08:57 UTC on 1 January 2027; the live release endpoint served the merge commit with `privateFieldReader` and `birthDateCompareAndSet` true. No migration. Recorded from the session that verified it; not checked again.
 
-## Approvals and alerts simplification: local candidate (facts kept apart)
-* Merged: **no** (branch `claude/approvals-alerts-operational-simplification` from `d035b26c`; not pushed, no pull request). Required CI: not run. Hosted database: **no SQL**. Production: **unchanged**.
+## Approvals and alerts simplification: candidate pending independent review (facts kept apart)
+* Merged: **no** (branch `claude/approvals-alerts-operational-simplification` from `d035b26c`, proposed for a draft pull request). Required CI: recorded on the pull request, not here. Hosted database: **no SQL**. Production: **unchanged**.
+* **Install hold:** merging deploys the web build, which calls functions these rows add. Install and verify rows 128 to 131 first (preflight `00`, preservation `05`, the four migrations in order, verify `20`; `30` previews and `40` applies the alert move, owner's choice; `90` pauses the new actions and `91` resumes them). The old build works on the new database.
 * Rows 128 to 131 (`20270126004000` to `…4300`) are provisional and **not installed**. Rows 120 to 127 are reserved by other work and unused here; these files were rehearsed directly on a row 119 database. If reserved rows are installed later they must be checked against these files first (the functions restated here must not be replaced by an older body).
 * Local evidence: `modules/approvals-and-alerts.md` section 4.
 * Resolves the open decision above about a change that moves both title and pay: row 130 offers it to the Finance checker.

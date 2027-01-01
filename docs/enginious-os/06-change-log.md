@@ -8,7 +8,13 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
-### 2027-01-01 (Approvals and alerts: simpler, operational) | local, not published | rows 128 to 131
+### 2027-01-01 (Approvals and alerts: corrections round) | draft pull request | rows 128 to 131
+* Payment proof is reviewed by its exact revision from Approvals and the claim page; a founder who prepared the allocation does not clear it; uncertain transfers stay held; a bank reversal is checked by a second Finance person before one repayment route is chosen.
+* Alerts: a corrected shift gets its exact check, a replaced period is resolved only with proof, every live alert is read, and Move to history moves exactly the counted set. The sole HR route holds under temporary cover and says who can move it. Waiting on others adds handovers, commercial approvals and equipment jobs; older cards show done and next steps.
+* Migrations: the same four uninstalled files, amended; no new row.
+* **Status:** proposed as a draft; not merged, not deployed, no hosted database involved.
+
+### 2027-01-01 (Approvals and alerts: simpler, operational) | local, later proposed on the draft pull request | rows 128 to 131
 * Approvals has For me, Waiting on others, My requests and Reviewed, and one count for the menu, My Day and the page. HR can send their own missed finish time to their reporting manager; Verify & Approve records both steps together; HR may decide an ordinary leave request that has waited; the sole HR employee's leave can move to the other CEO or CTO; Finance gets the title-and-salary check; a Finance employee's straightforward expense is approved in one step by their managing CEO or CTO and can be paid directly with proof and confirmation; alerts are reviewed in place and resolved acknowledged alerts move to history.
 * Also: alert links open the register unfiltered; a claim held for direct payment no longer says payroll will pick it up.
 * Migrations: `20270126004000` to `20270126004300`; owner packs `supabase/manual-sql/approvals_alerts_*`. Older read-only owner files now also recognise the replaced function bodies; database-changing older files still refuse.
