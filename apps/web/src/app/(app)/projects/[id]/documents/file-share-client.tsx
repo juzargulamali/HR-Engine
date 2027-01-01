@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { shareProjectFile, withdrawFileShare } from "@/lib/actions/projectFileGovernance";
 import { Input } from "@/components/ui/input";
@@ -12,13 +12,13 @@ const STATE: Record<string, string> = { active: "Active", pending: "Not confirme
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 /** The share form (file, recipient, preview, Share), the address shown once, and the history with End sharing. One attempt keeps one key, so pressing "Try again" after an unclear answer never sends a second invitation. */
-export function ShareFileForm({ projectId, files, history, canShare }: { projectId: string; files: ShareFileChoice[]; history: ShareRow[]; canShare: boolean }) {
+export function ShareFileForm({ projectId, files, history, historyFailed = false, canShare }: { projectId: string; files: ShareFileChoice[]; history: ShareRow[]; historyFailed?: boolean; canShare: boolean }) {
   const router = useRouter();
   const [fileId, setFileId] = useState(""); const [who, setWho] = useState("");
   const [busy, setBusy] = useState(false); const [step, setStep] = useState<"edit" | "review">("edit");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null); const [address, setAddress] = useState<string | null>(null);
   const [key, setKey] = useState(() => crypto.randomUUID());
-  const file = files.find((f) => f.id === fileId); const ends = useMemo(() => new Date(Date.now() + 7 * 86400_000).toISOString(), []);
+  const file = files.find((f) => f.id === fileId); const [ends] = useState(() => new Date(Date.now() + 7 * 86400_000).toISOString());
   const valid = Boolean(file) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(who.trim());
   async function send() {
     setBusy(true); setMsg(null); setAddress(null);
@@ -51,7 +51,7 @@ export function ShareFileForm({ projectId, files, history, canShare }: { project
       ) : null}
       {msg ? <p role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-os-ui" : "text-os-ui text-destructive"}>{msg.text}{!msg.ok && msg.text.includes("Try again") ? <> <Button type="button" size="sm" variant="outline" disabled={busy} onClick={send}>Try again</Button></> : null}</p> : null}
       {address ? <p className="break-all rounded-md bg-muted p-2 text-os-ui">Link for {who || "the recipient"}, shown once: <span className="select-all">{address}</span></p> : null}
-      {history.length === 0 ? <p className="text-os-ui text-muted-foreground">Nothing has been shared outside the company.</p> : (
+      {historyFailed ? null : history.length === 0 ? <p className="text-os-ui text-muted-foreground">Nothing has been shared outside the company.</p> : (
         <ul className="divide-y divide-border rounded-md border border-border" aria-label="Sharing history">
           {history.map((s) => <ShareItem key={s.shareId} projectId={projectId} s={s} />)}
         </ul>

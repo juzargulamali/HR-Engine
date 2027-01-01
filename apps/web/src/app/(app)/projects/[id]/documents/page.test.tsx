@@ -15,6 +15,7 @@ vi.mock("@/lib/supabase/server", () => ({
     };
   },
 }));
+vi.mock("./file-share", () => ({ FileSharePanel: () => null }));
 vi.mock("@/lib/projects/context", () => ({ getProjectsContext: async () => ({ userId: "u1" }) }));
 vi.mock("@/lib/projects/data", () => ({ loadProjectView: async () => ({ level: "details", canManage: true, isFounder: false, standing: { isMember: true }, details: { site_timezone: "UTC" }, people: [], nameOf: () => "Fictional PM", project: { id: "p1", kind: "client", status: "active", reference: "PRJ-1", pm_user_id: "u1" } }) }));
 vi.mock("@/components/projects/sales-inputs-panel", () => ({ SalesInputsPanel: () => null }));

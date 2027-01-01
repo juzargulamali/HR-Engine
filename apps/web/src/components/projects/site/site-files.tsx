@@ -18,8 +18,8 @@ export function SiteFilesPanel({ projectId, activityId, people, finished }: { pr
   const [ticked, setTicked] = useState<Record<string, Set<string>>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = async () => {
-    setBusy(true); setError(null); setMsg(null);
+  const load = async (keepMessage = false) => {
+    setBusy(true); setError(null); if (!keepMessage) setMsg(null);
     const r = await getSiteFileChoices(projectId, activityId, people.map((p) => p.userId));
     setBusy(false);
     if (r.error !== null) return setError(r.error);
@@ -32,7 +32,7 @@ export function SiteFilesPanel({ projectId, activityId, people, finished }: { pr
       {!open ? null : (
         <div className="mt-2 space-y-3 rounded-md border border-border p-3" data-testid={`site-files-${activityId}`}>
           <p className="text-os-ui text-muted-foreground">Pick the working files each person can open for this assignment. They can only view them, and access ends when the assignment ends.{finished ? " This project is finished: you can take files away but not add more." : ""}</p>
-          {error ? <p role="alert" className="text-os-ui text-destructive">{error} <button type="button" className="underline" onClick={load}>Try again</button></p> : null}
+          {error ? <p role="alert" className="text-os-ui text-destructive">{error} <button type="button" className="underline" onClick={() => void load()}>Try again</button></p> : null}
           {choices === null ? (busy ? <p role="status" className="text-sm">Loading…</p> : null) : choices.length === 0 ? <p role="status" className="text-sm text-muted-foreground">These people are not on this assignment any more.</p> : choices.map((c) => (
             <fieldset key={c.crewId} className="space-y-1">
               <legend className="text-sm font-medium">{nameOf(c.userId)}</legend>
@@ -52,7 +52,7 @@ export function SiteFilesPanel({ projectId, activityId, people, finished }: { pr
                 const r = await selectSiteFiles(projectId, c.crewId, [...(ticked[c.crewId] ?? [])]);
                 setBusy(false);
                 if (r.error !== null) return setError(r.error);
-                setMsg(`Saved for ${nameOf(c.userId)}.`); await load(); router.refresh();
+                setMsg(`Saved for ${nameOf(c.userId)}.`); await load(true); router.refresh();
               }}>Save</Button>
             </fieldset>
           ))}

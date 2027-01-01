@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { failing, fakeSupabase, rows, type FakeResult } from "@/test/fake-supabase";
 
+vi.mock("@/components/my-day/shared-files-card", () => ({ SharedFilesCard: () => null }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/log", () => ({ logServerError: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/", redirect: vi.fn() }));

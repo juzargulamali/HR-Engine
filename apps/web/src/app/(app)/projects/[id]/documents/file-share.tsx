@@ -28,7 +28,7 @@ export async function FileSharePanel({ projectId, finished }: { projectId: strin
       hint={<>The link opens only for the person you name and stops on the end date. You can end it at any time. Nothing is shared unless Microsoft 365 confirms that only that person can open it.</>}>
       {finished ? <Muted>This project is finished. Existing shares can still be ended, but nothing new can be shared.</Muted> : null}
       {failed ? <LoadError what="the sharing history" retryHref={`/projects/${projectId}/documents`} note="This is not an empty list." /> : null}
-      <ShareFileForm projectId={projectId} files={choices} history={failed ? [] : history} canShare={!finished} />
+      <ShareFileForm projectId={projectId} files={choices} history={history} historyFailed={failed} canShare={!finished} />
     </Panel>
   );
 }
