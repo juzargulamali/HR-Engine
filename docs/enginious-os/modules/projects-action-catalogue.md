@@ -318,3 +318,7 @@ None of these is an approved JARVIS tool. All need the Projects pilot gates (lis
 ## Expenses (Round B, local proposal, 30 December 2026)
 
 Expense screens, controls and actions (EXP-01 to EXP-27), including the project "Add expense" link and the employee costs panel on project budgets, are indexed once, in [`expenses-and-reimbursements.md`](./expenses-and-reimbursements.md); they are not counted in this file's totals. Local proposal.
+
+## Microsoft 365 file governance (rows 132 to 134, local proposal, 1 January 2027)
+
+Actions MG-01 to MG-10 (file assignees, site-technician file selections and opening, removal impact, manager-only removal, restore, outside sharing, retention ledger, migration phases) are catalogued once, in [`m365-file-governance-and-migration.md`](./m365-file-governance-and-migration.md) section 8; they are not counted in this file's totals. `removeProjectFile` is now manager-only (it was the uploader or the manager). Local proposal.

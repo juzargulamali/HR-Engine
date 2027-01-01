@@ -5122,6 +5122,63 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "projects-files-colleagues",
+    "area": "projects",
+    "title": "Let a colleague from another company work on a project's files",
+    "keywords": [
+      "colleague from another company",
+      "share project files with a colleague",
+      "add someone to project files",
+      "let someone open project files",
+      "file access another company",
+      "stop someone working on files"
+    ],
+    "summary": "The project's manager can let an active colleague from any company open and add working files for this project. It gives no other access: the colleague does not see the team, tasks, budget or chat.",
+    "steps": [
+      "Open the project, then the Documents tab.",
+      "In Colleagues working on files, choose the person under Add a colleague and press Add.",
+      "To stop them, press Stop beside their name. They can no longer open the files from their next click."
+    ],
+    "links": [
+      {
+        "label": "Projects",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/documents"
+    ]
+  },
+  {
+    "id": "projects-files-remove-restore",
+    "area": "projects",
+    "title": "Remove a project file and bring it back",
+    "keywords": [
+      "remove a project file",
+      "delete a project file",
+      "restore a removed file",
+      "bring back a file",
+      "removed files",
+      "cannot remove file",
+      "file is in use"
+    ],
+    "summary": "Only the project's manager removes files. Press Remove on a file: the page first checks what it is used for. A file used by a plan or as completion evidence cannot be removed and the page says what uses it. A removed file is kept and appears under Removed files, where the manager can press Restore while the project is open.",
+    "steps": [
+      "Open the project's Documents tab and press Remove beside the file.",
+      "Read what the page says, then press Confirm remove, or Keep to leave it.",
+      "To bring a file back, press Restore under Removed files. If the file is gone or has moved in Microsoft 365, the page says so and nothing is restored."
+    ],
+    "links": [
+      {
+        "label": "Projects",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/documents"
+    ]
+  },
+  {
     "id": "sales-overview",
     "area": "sales",
     "title": "How Sales & CRM works",

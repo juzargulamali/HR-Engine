@@ -8,6 +8,12 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-01 (Microsoft 365 files: project file governance, site-only access, outside sharing, recovery, legacy transfer) | LOCAL, branch `claude/m365-files-handoff` (no PR) | migrations rows 132 to 134 (row 135 unused)
+* Built on `main` `d035b26c`. Decisions D1 to D10 of the consolidated brief: cross-company file assignees (D4); read-only, expiring site-technician file selections (D5); members add and edit, only the manager removes, with an impact check and recoverable removal (D6, D9); a completed project keeps view and download and takes no new file (D8); a disabled-by-default outside-share ledger with provider-confirmed binding (D7); the three-company by three-group setup check and storage-switch accounting (D1); HR and Finance assignments across three companies proved (D2, D3); a phased, approval-bound legacy transfer with a retention report that deletes nothing (D10). Module reference: `modules/m365-file-governance-and-migration.md`.
+* Behaviour changes a reader must know: **removing a project file is now manager-only** (the person who added it can no longer remove it; `projects.rls.test.ts` updated); a finished project takes no new file; the Documents page gains two manager panels.
+* Migrations `20270126004400`, `…4500`, `…4600`. Nothing applied anywhere. Owner packs `m365gov_00/20/90`. Install-order rows 132 to 135.
+* Proof at the branch tip: new local tests (RLS 11 + 7 + 9, web 17 + 14 + 14 + 11 + 5 + 5 + 4 + 3); the whole web suite once (8313 passed); the Projects and Microsoft file suites that touch restated functions. Two defects were found by the existing Projects suite and fixed before handback (a guard read a column not on every table it guards; three trigger functions were callable by signed-in roles). Not run: hosted database, live Graph, Preview, Production, CI, Master QA.
+
 ### 2027-01-01 (Attendance reasons stay with the right employee) | draft pull request | no migration
 * The manual daily register could send one person's reason for another whose reason was left empty. Each entry now has its own reason box, sharing happens only by an explicit button over the named empty entries, and a save is refused whole while any sent row lacks its own reason (`modules/signature-design.md` section 15.3).
 * **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.
