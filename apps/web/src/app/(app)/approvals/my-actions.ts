@@ -1,4 +1,5 @@
 import type { RoleGrant } from "@enginious-hr/domain";
+import { dateText } from "@/lib/projects/format";
 import type { createClient } from "@/lib/supabase/server";
 import { loadMyPendingApprovalItems, type PendingApprovalItem } from "@/lib/approvals/pending";
 import { loadSimplification, simplificationActions, type Action, type Simplification } from "@/lib/approvals/simplification";
@@ -59,8 +60,8 @@ export function sectionActions(l: SectionLoads, userId: string): Action[] {
     ...(ok(l.leavePayDifferences)?.rows ?? []).filter(payFindingIsMine).map((f) => task(`finding:${f.findingId}`, "Leave pay difference")),
     ...(l.payrollSendExceptions.state === "ok" ? l.payrollSendExceptions.rows : []).filter((r) => r.canDecide && r.status === "requested").map((r) => task(`exception:${r.exceptionId}`, "Payroll release exception")),
     ...(ok(l.leaveAdvanceRechecks)?.rows ?? []).filter((r) => advanceRecheckIsMine(r.recheck.state)).map((r) => task(`recheck:${r.requestId}`, "Advance leave to check again")),
-    ...(ok(l.recoveryCreditsWaiting)?.rows ?? []).map((r) => task(`recovery-review:${r.employeeId}`, "Recovery Leave days to review")),
-    ...l.workOnLeave.filter((r) => r.confirmed_days === null).map((r) => task(`work:${r.request_id}:${r.local_date}`, "Work on a leave day to confirm")),
+    ...(ok(l.recoveryCreditsWaiting)?.rows ?? []).map((r) => task(`recovery-review:${r.employeeId}`, `Recovery Leave days to review: ${r.employeeName}`)),
+    ...l.workOnLeave.filter((r) => r.confirmed_days === null).map((r) => task(`work:${r.request_id}:${r.local_date}`, `Work on a leave day to confirm: ${dateText(r.local_date)}`)),
     ...simplificationActions(l.simplification),
   ];
   return [...new Map(list.map((a) => [a.key, a])).values()];

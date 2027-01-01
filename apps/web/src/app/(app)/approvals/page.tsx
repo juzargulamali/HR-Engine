@@ -48,6 +48,12 @@ import { viewerTimeZone } from "@/lib/format/business-date";
 
 export const metadata = { title: "Approvals" };
 
+/** Completed and next steps of one card; the step that is open is the decision in front of the reader. */
+function StepLine({ chain }: { chain?: { done: string | null; then: string | null } }) {
+  if (!chain?.done && !chain?.then) return null;
+  return <p className="text-xs text-muted-foreground" data-testid="step-line">{chain.done ? `Done: ${chain.done}. ` : ""}Now: your decision.{chain.then ? ` After that: ${chain.then}.` : ""}</p>;
+}
+
 /** One line for a person whose Approve or Reject met a step that was no longer open (see DecisionButtons). */
 const UPDATED_NOTICE: Record<string, string> = {
   withdrawn: "That request was cancelled by the person who sent it, so there was nothing to decide. This list is up to date.",
@@ -628,6 +634,14 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   // An expense offered with the manager's one-step approval is shown once, with that button, not again in the ordinary queue.
   const oneStep = new Set(simplification.direct.state === "ok" ? simplification.direct.data.filter((c) => c.can_clear).map((c) => c.claim_id) : []);
   const queueShown = (expenseQueue ?? []).filter((r) => !oneStep.has(r.claim_id));
+  // What has happened on each older card and what follows it. A read that fails leaves the line out and says so once; it never blocks a decision.
+  const cardIds = [...leaveApprovals, ...claimApprovals, ...timesheetApprovals, ...letterApprovals, ...recoveryApprovals].map((a) => a.id);
+  const chainRead = cardIds.length > 0
+    ? await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }> }).rpc("approval_chain", { p_ids: cardIds.slice(0, 500) })
+    : { data: {}, error: null };
+  if (chainRead.error && chainRead.error.code !== "PGRST202") logServerError({ route: "/approvals", operation: "load approval steps" }, chainRead.error);
+  const chains = (chainRead.data && typeof chainRead.data === "object" ? chainRead.data : {}) as Record<string, { done: string | null; then: string | null }>;
+
   const mineKeys = new Set<string>([
     ...(expenseQueue ?? []).map((r) => `expense:${r.claim_id}`),
     ...[...leaveApprovals, ...claimApprovals, ...timesheetApprovals, ...letterApprovals, ...recoveryApprovals].map((a) => `approval:${a.id}`),
@@ -792,6 +806,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
+                        <StepLine chain={chains[a.id]} />
                         <DecisionButtons approvalId={a.id} reasonRequired coverOnly={(waitingById.get(a.entity_id)?.step?.hrReasons?.length ?? 0) > 0} />
                       </TableCell>
                     </TableRow>
@@ -839,6 +854,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
+                        <StepLine chain={chains[a.id]} />
                         <DecisionButtons approvalId={a.id} />
                       </TableCell>
                     </ClickableRow>
@@ -878,6 +894,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
+                        <StepLine chain={chains[a.id]} />
                         <DecisionButtons approvalId={a.id} />
                       </TableCell>
                     </TableRow>
@@ -915,6 +932,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
+                        <StepLine chain={chains[a.id]} />
                         <DecisionButtons approvalId={a.id} />
                       </TableCell>
                     </TableRow>
@@ -1121,6 +1139,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         ) : null}
                       </TableCell>
                       <TableCell className="max-md:flex-col max-md:items-stretch max-md:[&>*]:min-w-0 max-md:[&>*]:text-left">
+                        <StepLine chain={chains[a.id]} />
                         <RecoveryCreditDecisionForm
                           requestId={recoveryRequest.id}
                           originalWorkDate={attendance?.work_date ?? recoveryRequest.work_date}

@@ -20,7 +20,7 @@ with e(fn, after) as (values
   ('public.leave_manager_steps_waiting()'), ('public.leave_hr_direct_decide(uuid,boolean,text)'), ('public.leave_founder_cover_options()'), ('public.leave_founder_cover(uuid,uuid,text)'), ('public.pay_change_steps(uuid[])'),
   ('public.expense_founder_clear(uuid,integer,text)'), ('public.expense_direct_reserve(uuid)'), ('public.expense_direct_proof(uuid,date,text,text,text,uuid)'), ('public.expense_direct_confirm(uuid,uuid)'),
   ('public.expense_direct_release(uuid,text)'), ('public.expense_direct_reconcile(uuid,boolean,text,uuid)'), ('public.expense_direct_unsure(uuid,text)'), ('public.expense_reversal_report(uuid,numeric,date,text,text,text)'),
-  ('public.expense_reversal_review(uuid,text,text)'), ('public.expense_reversal_repay(uuid,text)'), ('public.expense_direct_list()'), ('public.approvals_oversight()')
+  ('public.expense_reversal_review(uuid,text,text)'), ('public.expense_reversal_repay(uuid,text)'), ('public.expense_direct_list()'), ('public.approvals_oversight()'), ('public.approval_chain(uuid[])')
 ), t(n) as (values ('hr_self_clock_proposals'), ('recovery_alert_reconciliations'), ('expense_founder_clearances'), ('expense_direct_reservations'), ('expense_direct_proofs'), ('expense_payment_reversals'), ('leave_sole_hr_requests'))
 select row_no, check_name, case when ok then 'OK' else 'STOP' end as result from (
   select 1 as row_no, 'replaced functions are the new versions: ' || coalesce((select string_agg(e.fn, ', ') from e where (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure(e.fn)) is distinct from e.after), 'all') as check_name,

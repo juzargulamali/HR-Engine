@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { LoadError } from "@/components/workspace/states";
 import { momentDateText } from "@/lib/format/business-date";
 import { ReviewNext } from "./review-next";
+import { loadWorkOversight } from "@/lib/approvals/oversight-work";
 import { loadPayChangeApprovals } from "../employees/[id]/pay-change-approvals";
 import { loadSimplification, simplificationFailed } from "@/lib/approvals/simplification";
 import { WaitingTable, waitingOnOthers, type WaitingRow } from "./simplification-sections";
@@ -39,7 +40,7 @@ export function ApprovalsHead({ tab, summary, next }: { tab: ApprovalsTab; summa
         </div>
         {next ? <ReviewNext /> : null}
       </div>
-      <nav aria-label="View" className="os-switches max-w-full overflow-x-auto">
+      <nav aria-label="View" className="os-switches max-w-full overflow-x-auto max-sm:flex-wrap">
         {tabs.map(([id, label, href]) => (
           <Link key={id} href={href} scroll={false} aria-current={tab === id ? "page" : undefined} data-active={tab === id ? "true" : undefined} className="os-switch relative">{label}<LinkPending /></Link>
         ))}
@@ -147,10 +148,11 @@ export async function ReviewedView({ supabase, userId, timeZone, payrollLink }: 
 
 /** Oversight rows only: who acts now and what they must do. A list that cannot be read says so. */
 export async function WaitingView({ supabase, grants }: { supabase: Client; grants: readonly { role: string }[] }) {
-  const [simplification, oversight, payChanges] = await Promise.all([
+  const [simplification, oversight, payChanges, work] = await Promise.all([
     loadSimplification(supabase),
     (supabase as unknown as { rpc(n: string): PromiseLike<{ data: unknown; error: unknown }> }).rpc("approvals_oversight"),
     grants.some((g) => g.role === "hr_admin" || g.role === "finance" || g.role === "ceo" || g.role === "cto") ? loadPayChangeApprovals(supabase) : Promise.resolve(null),
+    loadWorkOversight(supabase),
   ]);
   const now = new Date();
   const withOthers = (payChanges?.state === "ok" ? payChanges.approvals : []).filter((a) => a.status === "waiting" && a.my_part !== "approve");
@@ -164,13 +166,17 @@ export async function WaitingView({ supabase, grants }: { supabase: Client; gran
     ...waitingOnOthers(simplification),
     ...(Array.isArray(oversight.data) ? (oversight.data as WaitingRow[]) : []),
     ...withOthers.map((a) => ({ key: `pay:${a.id}`, what: `Pay change: ${a.employee_name ?? "an employee"}`, who: holder(a.id) ?? (a.approvers.join(" or ") || "Nobody yet"), next: a.next_step, since: a.prepared_at })),
+    ...work.rows,
   ];
-  const failed = simplificationFailed(simplification) || payChanges?.state === "failed" || !!oversight.error;
+  const failed = simplificationFailed(simplification) || payChanges?.state === "failed" || !!oversight.error || work.failed;
   return (
     <>
       {failed ? <LoadError what="part of what is with others" retryHref="/approvals?tab=waiting" note="This does not mean nothing is waiting." /> : null}
       {rows.length === 0 ? (failed ? null : <Card><CardContent><EmptyState dense title="Nothing you oversee is waiting on someone else." /></CardContent></Card>) : (
-        <WaitingTable rows={rows} age={(since) => waitingAgeText(since, now) ?? null} />
+        <>
+          <WaitingTable rows={rows} age={(since) => waitingAgeText(since, now) ?? null} />
+          {work.limited ? <p className="text-sm text-muted-foreground">Only the longest waiting are shown for Sales, Projects and equipment. The rest are on their own screens.</p> : null}
+        </>
       )}
     </>
   );

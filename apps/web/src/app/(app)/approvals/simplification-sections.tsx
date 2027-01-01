@@ -87,7 +87,7 @@ export function SimplificationSections({ load, today }: { load: Simplification; 
   );
 }
 
-export type WaitingRow = { key: string; what: string; who: string; next: string; since: string | null };
+export type WaitingRow = { key: string; what: string; who: string; next: string; since: string | null; done?: string | null; then?: string | null; href?: string };
 
 /** Oversight: what this person is allowed to see that is with someone else, naming who acts now and what happens next. */
 export function waitingOnOthers(l: Simplification): WaitingRow[] {
@@ -95,11 +95,12 @@ export function waitingOnOthers(l: Simplification): WaitingRow[] {
   const own = l.ownFinish.state === "ok" ? l.ownFinish.data.items : [];
   return [
     ...own.filter((i) => !i.mine && !i.can_decide && !i.can_finish && (i.status === "waiting_approval" || i.status === "approved_held"))
-      .map((i) => ({ key: `own-finish:${i.id}`, what: `Finish time: ${i.employee_name}`, who: i.approvers ?? i.decided_by_name ?? "Nobody yet: HR names a reporting manager", next: i.status === "approved_held" ? (i.hold_reason ?? "Applying the change") : "Approve or return the proposed time", since: i.sent_at })),
+      .map((i) => ({ key: `own-finish:${i.id}`, what: `Finish time: ${i.employee_name}`, who: i.approvers ?? i.decided_by_name ?? "Nobody yet: HR names a reporting manager", next: i.status === "approved_held" ? (i.hold_reason ?? "Applying the change") : "Approve or return the proposed time", since: i.sent_at,
+        done: i.status === "approved_held" ? `Approved by ${i.decided_by_name ?? "the reviewer"}` : "Finish time sent", then: i.status === "approved_held" ? null : "The hours are recalculated" })),
     ...data(l.leaveSteps).filter((r) => !r.can_decide)
-      .map((r) => ({ key: `leave:${r.approval_id}`, what: `Leave: ${r.employee_name}, ${dates(r.start_date, r.end_date)}`, who: r.manager_name ?? "The named reviewer", next: r.calendar_missing ? "An HR Admin confirms the working calendar" : "Manager decides", since: r.step_since })),
+      .map((r) => ({ key: `leave:${r.approval_id}`, what: `Leave: ${r.employee_name}, ${dates(r.start_date, r.end_date)}`, who: r.manager_name ?? "The named reviewer", next: r.calendar_missing ? "An HR Admin confirms the working calendar" : "Manager decides", since: r.step_since, done: "Request sent", then: r.ordinary ? "Nothing further: the manager's decision completes it" : "Its usual further checks" })),
     ...data(l.direct).filter((c) => !c.mine && !c.can_clear && !c.can_confirm && !c.can_reconcile)
-      .map((c) => ({ key: `expense:${c.claim_id}`, what: `Expense: ${c.claimant_name}, ${money(c.currency, c.amount)}`, who: c.held === "proof_recorded" ? (c.approver_name ?? "The approving manager") : c.claimant_name, next: c.held === "proof_recorded" ? "Confirm the payment" : c.held ? "Record the payment proof" : "Payroll pays it", since: null })),
+      .map((c) => ({ key: `expense:${c.claim_id}`, what: `Expense: ${c.claimant_name}, ${money(c.currency, c.amount)}`, who: c.held === "proof_recorded" ? (c.approver_name ?? "The approving manager") : c.claimant_name, next: c.held === "proof_recorded" ? "Confirm the payment" : c.held ? "Record the payment proof" : "Payroll pays it", since: null, done: c.held === "proof_recorded" ? "Cleared and payment proof recorded" : "Cleared", then: c.held === "proof_recorded" ? "The claim is closed as paid" : c.held ? "The approving manager confirms" : null })),
   ];
 }
 
@@ -108,9 +109,11 @@ export function WaitingTable({ rows, age }: { rows: WaitingRow[]; age: (since: s
     <ul className="space-y-3" data-testid="waiting-on-others">
       {rows.map((r) => (
         <li key={r.key} className={row}>
-          <p className="font-medium">{r.what}</p>
+          <p className="font-medium">{r.href ? <Link className="text-primary hover:underline" href={r.href}>{r.what}</Link> : r.what}</p>
+          {r.done ? <p><span className="text-muted-foreground">Done: </span>{r.done}</p> : null}
           <p><span className="text-muted-foreground">With now: </span>{r.who}</p>
           <p><span className="text-muted-foreground">Action needed: </span>{r.next}{age(r.since) ? <span className="text-muted-foreground"> · {age(r.since)}</span> : null}</p>
+          {r.then ? <p><span className="text-muted-foreground">After that: </span>{r.then}</p> : null}
         </li>
       ))}
     </ul>

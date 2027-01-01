@@ -751,12 +751,51 @@ $$;
 -- lists nothing the caller asked for themselves or can decide. Oversight: company HR for people requests, HR, Finance or the CEO/CTO for
 -- payroll, HR or Finance for older claims, and Finance or HR for an expense they may already open.
 -- ---------------------------------------------------------------------------
+-- Completed and next steps of a request, for the approval cards and the oversight list. Names and dates only: no reasons, no amounts.
+create or replace function public._approval_chain(p_approval_id uuid) returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'done', (select string_agg(x.line, ' · ' order by x.at, x.line) from (
+        select 'Sent ' || to_char(min(b.created_at), 'FMDD Mon') as line, min(b.created_at) as at
+          from public.approvals b where b.entity_type = a.entity_type and b.entity_id = a.entity_id
+        union all
+        select coalesce(public.hr_person_name(b.approver_id), 'A reviewer') || case b.decision::text when 'approved' then ' approved ' else ' rejected ' end || to_char(b.decided_at, 'FMDD Mon'), b.decided_at
+          from public.approvals b where b.entity_type = a.entity_type and b.entity_id = a.entity_id and b.decision::text in ('approved', 'rejected') and b.decided_at is not null
+      ) x),
+    'then', case
+      when a.entity_type::text = 'payroll_export_run' then null
+      when a.entity_type::text = 'leave_request' and a.reviewer_basis is distinct from 'hr_final' and jsonb_array_length(public.leave_hr_final_reasons(a.entity_id)) > 0
+           and not public.leave_sole_hr_decider(a.entity_id, a.approver_id) then 'HR makes the final decision'
+      when exists (select 1 from public.approval_workflow_steps s where s.workflow_id = a.workflow_id and s.step_order > a.step_order) then 'One more approval follows'
+      else 'This decision completes it' end)
+  from public.approvals a where a.id = p_approval_id
+$$;
+revoke all on function public._approval_chain(uuid) from public, anon, authenticated;
+
+-- The same for the cards a person is looking at: only steps that are theirs, in a queue of theirs, or in a company they oversee.
+create or replace function public.approval_chain(p_ids uuid[]) returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if auth.uid() is null or not public.pay_session_active() then raise exception 'Sign in to continue.' using errcode = '42501'; end if;
+  if cardinality(p_ids) > 500 then raise exception 'Too many requests at once.' using errcode = '22023'; end if;
+  return coalesce((
+    select jsonb_object_agg(a.id, public._approval_chain(a.id))
+      from public.approvals a
+     where a.id = any(p_ids) and a.decision = 'pending'
+       and (a.approver_id = auth.uid()
+         or exists (select 1 from public.user_roles r where r.user_id = auth.uid() and r.revoked_at is null and r.role = any(a.queue_roles))
+         or (a.entity_type::text = 'leave_request' and a.reviewer_basis = 'hr_final' and exists (select 1 from public.leave_hr_final_holders(a.entity_id) h where h.user_id = auth.uid())))
+  ), '{}'::jsonb);
+end $$;
+revoke all on function public.approval_chain(uuid[]) from public, anon;
+grant execute on function public.approval_chain(uuid[]) to authenticated;
+
 create or replace function public.approvals_oversight() returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   if auth.uid() is null or not public.pay_session_active() then raise exception 'Sign in to continue.' using errcode = '42501'; end if;
   return coalesce((
-    select jsonb_agg(jsonb_build_object('key', x.key, 'what', x.what, 'who', x.who, 'next', x.next, 'since', x.since) order by x.since, x.key)
+    select jsonb_agg(jsonb_build_object('key', x.key, 'what', x.what, 'who', x.who, 'next', x.next, 'since', x.since, 'done', x.chain ->> 'done', 'then', x.chain ->> 'then') order by x.since, x.key)
     from (
       select 'step:' || a.id as key, t.label || ': ' || t.who_for as what,
              coalesce(
@@ -765,27 +804,27 @@ begin
                     when a.approver_id is null then (select string_agg(distinct public.hr_person_name(r.user_id), ' or ') from public.user_roles r
                                                       where r.role = any(a.queue_roles) and r.revoked_at is null and (r.company_id is null or r.company_id = t.company_id) and public.user_is_active(r.user_id)) end,
                'Nobody yet: HR names a reviewer') as who,
-             t.next, a.created_at as since
+             t.next, a.created_at as since, public._approval_chain(a.id) as chain
         from public.approvals a
         cross join lateral (
-          select 'Leave' as label, btrim(e.first_name || ' ' || e.last_name) as who_for, e.company_id, 'HR makes the final decision' as next, e.user_id as owner
+          select 'Leave' as label, btrim(e.first_name || ' ' || e.last_name) || ', ' || to_char(q.start_date, 'FMDD Mon') || case when q.end_date > q.start_date then ' to ' || to_char(q.end_date, 'FMDD Mon') else '' end as who_for, e.company_id, 'HR makes the final decision' as next, e.user_id as owner
             from public.leave_requests q join public.employees e on e.id = q.employee_id
            where a.entity_type::text = 'leave_request' and a.reviewer_basis = 'hr_final' and q.id = a.entity_id and q.deleted_at is null and q.status in ('submitted', 'pending_approval')
              and public.has_role('hr_admin', e.company_id) and not exists (select 1 from public.leave_hr_final_holders(q.id) h where h.user_id = auth.uid())
           union all
-          select 'Recovery Leave', btrim(e.first_name || ' ' || e.last_name), e.company_id, 'Approve or reject the credit', e.user_id
+          select 'Recovery Leave', btrim(e.first_name || ' ' || e.last_name) || ', worked ' || to_char(q.work_date, 'FMDD Mon'), e.company_id, 'Approve or reject the credit', e.user_id
             from public.recovery_credit_requests q join public.employees e on e.id = q.employee_id
            where a.entity_type::text = 'recovery_credit' and q.id = a.entity_id and q.status in ('submitted', 'pending_approval') and public.has_role('hr_admin', e.company_id)
           union all
-          select 'Timesheet', btrim(e.first_name || ' ' || e.last_name), e.company_id, 'Approve or reject the timesheet', e.user_id
+          select 'Timesheet', btrim(e.first_name || ' ' || e.last_name) || ', from ' || to_char(q.period_start, 'FMDD Mon'), e.company_id, 'Approve or reject the timesheet', e.user_id
             from public.timesheets q join public.employees e on e.id = q.employee_id
            where a.entity_type::text = 'timesheet' and q.id = a.entity_id and q.status in ('submitted', 'pending_approval') and public.has_role('hr_admin', e.company_id)
           union all
-          select 'Letter', btrim(e.first_name || ' ' || e.last_name), e.company_id, 'Approve or reject the letter', e.user_id
+          select 'Letter', btrim(e.first_name || ' ' || e.last_name) || ', asked ' || to_char(q.generated_at, 'FMDD Mon'), e.company_id, 'Approve or reject the letter', e.user_id
             from public.generated_letters q join public.employees e on e.id = q.employee_id
            where a.entity_type::text = 'generated_letter' and q.id = a.entity_id and q.status::text in ('submitted', 'pending_approval') and public.has_role('hr_admin', e.company_id)
           union all
-          select 'Expense claim', btrim(e.first_name || ' ' || e.last_name), e.company_id, 'Approve or reject the claim', e.user_id
+          select 'Expense claim', btrim(e.first_name || ' ' || e.last_name) || coalesce(', sent ' || to_char(q.submitted_at, 'FMDD Mon'), ''), e.company_id, 'Approve or reject the claim', e.user_id
             from public.reimbursement_claims q join public.employees e on e.id = q.employee_id
            where a.entity_type::text = 'reimbursement_claim' and q.id = a.entity_id and q.deleted_at is null and q.status in ('submitted', 'pending_approval')
              and not exists (select 1 from public.expense_items i where i.claim_id = q.id)
@@ -802,7 +841,7 @@ begin
       union all
       select 'expense-step:' || i.claim_id, 'Expense: ' || btrim(e.first_name || ' ' || e.last_name),
              coalesce((select string_agg(v, ' or ') from jsonb_array_elements_text(s.j -> 'people') v), 'Nobody yet'),
-             coalesce(s.j ->> 'blocker', s.j ->> 'next', 'A decision is needed'), i.stage_since
+             coalesce(s.j ->> 'blocker', s.j ->> 'next', 'A decision is needed'), i.stage_since, null::jsonb
         from public.expense_items i join public.employees e on e.id = i.employee_id
         cross join lateral (select public.expense_step(i.claim_id) as j) s
        where (i.stage like 'waiting%' or i.stage = 'held_job') and e.user_id is distinct from auth.uid()

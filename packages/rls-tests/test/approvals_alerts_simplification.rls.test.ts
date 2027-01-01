@@ -339,6 +339,52 @@ describe("row 130: delayed leave, the sole HR employee's own leave, and pay chan
     expect(await status(id)).toBe("approved");
   });
 
+  it("Q24: a salary-only change, checked by a Finance-only person: declined and withdrawn changes apply nothing, an old change cannot be checked again, and the applied figure is the one shown", async () => {
+    const p = await staff();
+    await db.seed(`insert into compensation_details (employee_id, effective_from, base_salary, currency, allowances, created_by) values ('${p.employeeId}', '2025-01-01', 1000, 'AED', '{}'::jsonb, '${hr.userId}')`);
+    const pay = async () => (await one<{ s: number }>(`select base_salary::float8 as s from compensation_details where employee_id = '${p.employeeId}' and is_current`)).s;
+    const prepare = async (amount: number) => {
+      await run(hr, "select record_employment_change($1, current_date, null, $2, null, 'Fictional review')", [p.employeeId, amount]);
+      return (await one<{ id: string }>(`select id from pay_change_approvals where employee_id = '${p.employeeId}' and status = 'waiting'`)).id;
+    };
+    const declined = await prepare(1100);
+    await run(ceo, "select pay_change_authorise($1)", [declined]);
+    await run(finance, "select decide_pay_change($1, 'declined', 'Fictional: budget')", [declined]);
+    expect(await pay()).toBe(1000);
+    await expect(run(finance, "select decide_pay_change($1, 'approved', null)", [declined])).rejects.toThrow();
+    const withdrawn = await prepare(1150);
+    await run(ceo, "select pay_change_authorise($1)", [withdrawn]);
+    await run(hr, "select withdraw_pay_change($1)", [withdrawn]);
+    const current = await prepare(1250);
+    await expect(run(finance, "select decide_pay_change($1, 'approved', null)", [withdrawn])).rejects.toThrow();
+    await expect(run(finance, "select decide_pay_change($1, 'approved', null)", [current])).rejects.toThrow(/not authorised yet/); // the authority was for other terms
+    await run(ceo, "select pay_change_authorise($1)", [current]);
+    const shown = (await value<Row[]>(finance, "list_pay_change_approvals($1)", [p.employeeId])).find((r) => r.id === current)!;
+    expect(JSON.stringify(shown)).toContain("1250");
+    await run(finance, "select decide_pay_change($1, 'approved', null)", [current]);
+    expect(await pay()).toBe(1250);
+  });
+
+  it("cards and the oversight list show what is done and what follows, only to people who may see them", async () => {
+    const p = await staff();
+    const id = await value<string>(p, "submit_leave_request('sick', $1::date, $1::date, false, false, 1, 'Fictional reason')", [await dubai(70)]);
+    const approval = (await one<{ id: string }>(`select id from approvals where entity_id = '${id}' and decision = 'pending'`)).id;
+    const mine = await value<Record<string, { done: string; then: string }>>(manager, "approval_chain($1)", [[approval]]);
+    expect(mine[approval]!.done).toMatch(/^Sent \d/);
+    expect(mine[approval]!.then).toBeTruthy();
+    expect(await value(p, "approval_chain($1)", [[approval]])).toEqual({});
+    const sheet = randomUUID(), sheetStep = randomUUID();
+    await db.seed(`set session_replication_role = replica;
+      insert into timesheets (id, employee_id, period_start, period_end, status, submitted_at) values ('${sheet}', '${p.employeeId}', '2026-03-02', '2026-03-08', 'submitted', now());
+      insert into approvals (id, entity_type, entity_id, step_order, approver_id, decision) values ('${sheetStep}', 'timesheet', '${sheet}', 1, '${manager.userId}', 'pending');
+      set session_replication_role = origin`);
+    const row = (await value<Row[]>(hr, "approvals_oversight()")).find((r) => r.key === `step:${sheetStep}`)!;
+    expect(row).toMatchObject({ done: expect.stringMatching(/^Sent /), then: "This decision completes it" });
+    expect(String(row.what)).toMatch(/^Timesheet: .+, from 2 Mar$/);
+    await db.seed(`set session_replication_role = replica; delete from approvals where id = '${sheetStep}'; delete from timesheets where id = '${sheet}'; set session_replication_role = origin`);
+    await expect(value(p, "_approval_chain($1)", [approval])).rejects.toThrow(/permission denied/);
+  });
+
   it("Q24: a job title and salary change is checked by a Finance-only person, and HR alone is not offered it", async () => {
     const p = await staff();
     await db.seed(`insert into compensation_details (employee_id, effective_from, base_salary, currency, allowances, created_by) values ('${p.employeeId}', '2025-01-01', 1000, 'AED', '{}'::jsonb, '${hr.userId}')`);
