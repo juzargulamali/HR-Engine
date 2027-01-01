@@ -194,7 +194,11 @@ describe("Recovery windows — policy drafts, wording, controlled activation", (
       await fails(workerUser, "select activate_recovery_windows_policy($1, '2027-01-10')", [aeV3], /company-unscoped HR Admin/);
       await fails(policyHr2, "select activate_recovery_windows_policy($1, '2027-01-01')", [aeV3], /must be after today/); // today in Dubai
       await fails(policyHr2, "select activate_recovery_windows_policy($1, '2026-12-01')", [aeV3], /must be after today/);
+      // A null date falls back to the draft's own date, which drafting takes from the real calendar. Put it on the fixed clock's "today" so the refusal does not depend on the run date.
+      const drafted = (await overtimeVersions("AE"))[1]!.effective_from;
+      await asCommit(policyHr1, "update policy_versions set effective_from = '2027-01-01' where id = $1", [aeV3]);
       await fails(policyHr2, "select activate_recovery_windows_policy($1, null)", [aeV3], /must be after today/);
+      await asCommit(policyHr1, "update policy_versions set effective_from = $2 where id = $1", [aeV3, drafted]);
       const v2 = (await overtimeVersions("AE"))[0]!;
       await fails(policyHr2, "select activate_recovery_windows_policy($1, '2027-01-10')", [v2.id], /not a Recovery Leave windows policy/);
       expect((await overtimeVersions("AE"))[1]!.status).toBe("draft");

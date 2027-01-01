@@ -19,6 +19,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
   let n = 0;
   let today = "";
   let todayPL = ""; // Warsaw's business date (named zone): Dubai is a calendar day ahead for part of every evening
+  let hired = ""; // 30 months before today: exactly two completed years (60 UAE days covered at confirmation) on every run date; the rows below plan for the third year (90)
   const admin = async (text: string) => (await db.seed(text)).rows as Row[];
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const addDays = (iso: string, d: number) => new Date(Date.parse(iso + "T00:00:00Z") + d * 86400000).toISOString().slice(0, 10);
@@ -28,11 +29,11 @@ describe("leave automation: switches, statuses and the posting batches", () => {
     const user = id();
     const emp = id();
     await admin(`insert into auth.users (id, email) values ('${user}', 'aut${n}@example.invalid');
-      insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date) values ('${emp}', '${user}', 'AUT${n}', '${o.company ?? CO.a}', '${o.country ?? "AE"}', 'Fictional', 'Person${n}', '2024-01-01')`);
+      insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date) values ('${emp}', '${user}', 'AUT${n}', '${o.company ?? CO.a}', '${o.country ?? "AE"}', 'Fictional', 'Person${n}', '${hired}')`);
     if (o.annual !== undefined)
-      await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, created_by) values ('${emp}', 'annual', '2024-01-01', '${o.opening ? "adjustment" : "accrual"}', ${o.annual}, '${o.opening ? "opening_balance" : "policy_run"}', '${SYSTEM}')`);
+      await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, created_by) values ('${emp}', 'annual', '${hired}', '${o.opening ? "adjustment" : "accrual"}', ${o.annual}, '${o.opening ? "opening_balance" : "policy_run"}', '${SYSTEM}')`);
     if (o.comp !== undefined)
-      await admin(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by) values ('${emp}', '2024-01-01', 'earned', ${o.comp}, 'holiday_worked', null, '${SYSTEM}')`);
+      await admin(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by) values ('${emp}', '${hired}', 'earned', ${o.comp}, 'holiday_worked', null, '${SYSTEM}')`);
     return { emp, user };
   }
   const facts = (uid: string, emp: string) => db.asUser(uid, async (q) => (await q("select hr_leave_balance_facts($1, null) as v", [emp])).rows[0].v as Row);
@@ -84,6 +85,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${POLICY_PL}', 'annual', 'Annual Leave', 'monthly_accrual')`);
     today = (await admin(`select (now() at time zone 'Asia/Dubai')::date::text as d`))[0]!.d;
     todayPL = (await admin(`select (now() at time zone 'Europe/Warsaw')::date::text as d`))[0]!.d;
+    hired = (await admin(`select ('${today}'::date - interval '30 months')::date::text as d`))[0]!.d;
   }, 120_000);
   afterAll(async () => {
     await db.teardown();
