@@ -8,6 +8,13 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-01 (Approvals and alerts: simpler, operational) | local, not published | rows 128 to 131
+* Approvals has For me, Waiting on others, My requests and Reviewed, and one count for the menu, My Day and the page. HR can send their own missed finish time to their reporting manager; Verify & Approve records both steps together; HR may decide an ordinary leave request that has waited; the sole HR employee's leave can move to the other CEO or CTO; Finance gets the title-and-salary check; a Finance employee's straightforward expense is approved in one step by their managing CEO or CTO and can be paid directly with proof and confirmation; alerts are reviewed in place and resolved acknowledged alerts move to history.
+* Also: alert links open the register unfiltered; a claim held for direct payment no longer says payroll will pick it up.
+* Migrations: `20270126004000` to `20270126004300`; owner packs `supabase/manual-sql/approvals_alerts_*`. Older read-only owner files now also recognise the replaced function bodies; database-changing older files still refuse.
+* Tests: `packages/rls-tests/test/approvals_alerts_*.rls.test.ts`, `apps/web/src/lib/actions/simplification.test.ts`, `apps/web/os-shell-checks/approvals-alerts-flow.mjs`.
+* **Status:** local commits only; not pushed, CI not run, not deployed, no hosted database involved.
+
 ### 2027-01-01 (Attendance reasons stay with the right employee) | draft pull request | no migration
 * The manual daily register could send one person's reason for another whose reason was left empty. Each entry now has its own reason box, sharing happens only by an explicit button over the named empty entries, and a save is refused whole while any sent row lacks its own reason (`modules/signature-design.md` section 15.3).
 * **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.

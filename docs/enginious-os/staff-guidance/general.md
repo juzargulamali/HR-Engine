@@ -57,12 +57,12 @@ Installing is optional: Enginious OS works in your browser exactly as before. In
 - links: Approvals -> /approvals
 - screens: /approvals
 
-Decisions that are waiting for you are listed on the Approvals page under For me. My requests shows what you sent that is still waiting, with who has it. Reviewed shows decisions you made on this page's lists; payroll and expense decisions are kept on the record itself. Review next jumps to the first waiting decision.
+Decisions that are waiting for you are listed on the Approvals page under For me, and the number on the page, in the menu and on My Day counts those only. Waiting on others shows what you oversee that someone else has to act on. My requests shows what you sent that is still waiting, with who has it. Reviewed shows decisions you made on this page's lists; payroll and expense decisions are kept on the record itself. Review next jumps to the first waiting decision.
 
 1. Open Approvals from the menu or from My Day.
-2. If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.
-3. An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim. Expenses waiting for you are listed separately under Expenses: open one to decide it on its own page; returning or rejecting needs a reason.
-4. Under a leave request you may see lines about advance leave, a shortfall, or a balance HR has not confirmed yet. Read them before you decide. A request that includes advance Annual Leave or a Recovery Leave exception says when it is waiting for HR: the manager presses Confirm cover and HR then makes the final decision.
+2. If the person cancels a request before you decide, it leaves your list; pressing Approve or Reject on an open page changes nothing and says it was cancelled. A claim with no expense on it cannot be approved: reject it or ask for a new one.
+3. Expenses waiting for you are listed under Expenses: open one to decide it; returning or rejecting needs a reason. Under a leave request, read the lines about advance leave, a shortfall or an unconfirmed balance; a request that needs HR says so, and the manager presses Confirm cover.
+4. A reporting manager may be sent a colleague's finish time for a forgotten clock-out: Approve or Return it. Where you may both check hours and decide a Recovery Leave day, Verify & Approve records both. HR can decide an ordinary leave request that has waited too long, saying what they confirmed; the first decision counts.
 5. When they concern you, the page also shows balance or attendance corrections to confirm or question, pay terms to authorise (CEO or CTO) and corrected last days. Each change shows the values before and after, and whether it has taken effect. Two more lists can appear on the page: Work recorded on approved leave, where a manager confirms how much of a leave day a team member really worked, and Corrections to a colleague's own record, for an HR or Finance colleague's own correction request. If a list could not load the page says so; that is not the same as nothing waiting.
 
 ## What JARVIS can and cannot do

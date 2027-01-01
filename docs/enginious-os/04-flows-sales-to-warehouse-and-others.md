@@ -660,3 +660,6 @@ Hire (contract notice and probation recorded) → resignation or confidential te
 ## Expenses (Round B, draft PR #153, 30 December 2026)
 
 Flow: enter, payer confirms (delegated only), purpose check, Finance clears (an authorised approver first when no approved budget covers it), then payroll or a direct reimbursement recorded with proof; linked once into project final expenses. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.
+
+## Approval journeys added by rows 128 to 131 (local candidate, not installed)
+Own missed finish time, Verify & Approve, delayed leave, the sole HR employee's leave, the Finance pay check, and direct expense payment: see the routing table in [`modules/approvals-and-alerts.md`](./modules/approvals-and-alerts.md).

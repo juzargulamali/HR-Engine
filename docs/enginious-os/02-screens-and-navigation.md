@@ -260,3 +260,6 @@ No route, menu entry or redirect was added. The task page (`/projects/[id]/work/
 ## Expenses (Round B, draft PR #153, 30 December 2026)
 
 Routes: `/reimbursements`, `/reimbursements/<id>`, `/reimbursements/import`, `/api/reimbursements/template`, `/api/reimbursements/import`. The project header has "Add expense". Approvals has an Expenses section. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.
+
+## Approvals views and alert review (local candidate, rows 128 to 131)
+`/approvals` has `?tab=waiting` (Waiting on others) beside For me, My requests and Reviewed. `/alerts` reviews one incident in place, and its register link is no longer filtered to "needs review". Details: [`modules/approvals-and-alerts.md`](./modules/approvals-and-alerts.md).

@@ -629,3 +629,6 @@ Cover is by role: no account gets a role or a fallback automatically. A CEO or C
 ## Expenses (Round B, draft PR #153, 30 December 2026)
 
 Expense review is decided from current facts, not an approval row: project manager or reporting manager, then an independent Finance person (never the payer, recorder, checker or preparer of that expense). A CEO or CTO limited to no company or country may act as Finance on one expense only when HR or company Finance names them until a date; no title alone grants it. Settlement reopening is Finance only. A delegated expense that nobody can confirm, correct or withdraw, whose date is outside employment, is rejected with a reason by active Finance of the claim's company with no part in it (`expense_resolve_stranded`, EXP-34); recording an offline confirmation does not give this. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.
+
+## Approvals and alerts simplification (rows 128 to 131; local candidate, not installed)
+No new role. The routing table and who may act are in [`modules/approvals-and-alerts.md`](./modules/approvals-and-alerts.md); the rules are enforced in `supabase/migrations/20270126004000` to `…4300`.

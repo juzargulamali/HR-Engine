@@ -374,6 +374,16 @@ Module roles of these personas in the Sales, Projects and Budget seeds are as de
 * Follow-up correction (2027-01-01): the register's reasons are per person; focused unit tests and a signed-in local journey at 1440 and 390 px.
 * Not checked: Firefox, WebKit, Safari, physical phones, a screen reader, hosted speed and acceptance.
 
+## Signature pull request 154: merged and live (recorded 1 January 2027)
+* Merged to `main` as `d035b26c7c00d6bfaedd88e5191e350586f2543c` (tree `3522332fe11f59fe1c2ebfcf9832f99c8f4a92eb`). This replaces the "draft" wording above for that pull request; those lines are kept as history.
+* Main CI run 53115819553 passed on attempt 1. Vercel Production completed 08:57 UTC on 1 January 2027; the live release endpoint served the merge commit with `privateFieldReader` and `birthDateCompareAndSet` true. No migration. Recorded from the session that verified it; not checked again.
+
+## Approvals and alerts simplification: local candidate (facts kept apart)
+* Merged: **no** (branch `claude/approvals-alerts-operational-simplification` from `d035b26c`; not pushed, no pull request). Required CI: not run. Hosted database: **no SQL**. Production: **unchanged**.
+* Rows 128 to 131 (`20270126004000` to `…4300`) are provisional and **not installed**. Rows 120 to 127 are reserved by other work and unused here; these files were rehearsed directly on a row 119 database. If reserved rows are installed later they must be checked against these files first (the functions restated here must not be replaced by an older body).
+* Local evidence: `modules/approvals-and-alerts.md` section 4.
+* Resolves the open decision above about a change that moves both title and pay: row 130 offers it to the Finance checker.
+
 ## D. Current-state snapshot (at `551f615`)
 
 * **Built and merged:** HR core, Recovery Leave windows (scheduler activation deferred by owner decision; hosted status `Unverified`), Sales & CRM, Projects & Tasks, Inventory (including cross-company receiving and location versus ownership), Project Budget & Expenses, People & Access with grant rules, My Day with the attention count, the launch-refinement correctness, usability and dispatch/return packages. Module detail in `01-overview-and-modules.md`.
