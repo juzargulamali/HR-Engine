@@ -201,7 +201,17 @@ declare v_status text;
 begin
   if auth.uid() is null then return new; end if;
   select status into v_status from proj_projects where id = new.project_id;
-  if v_status in ('completed', 'archived') then raise exception 'A completed project is read-only. Reopen it first' using errcode = '23514'; end if;
+  if v_status in ('completed', 'archived') then
+    -- ONE narrow exception that keeps an earlier, tested behaviour (fm_qa3_core R1 to R5, fm_qa2 B7): while the move of the job folder to Completed is still waiting for its review, a person who
+    -- may already add files to the project may still attach a Microsoft file, and the review then starts again (the completion gate sees the new file). Only a Microsoft file, only for that pending move.
+    -- Everything else stays frozen. This is a named deviation from D8 for the owner to confirm (docs: module reference, "Gaps and owner decisions").
+    if v_status = 'completed' and coalesce(to_jsonb(new)->>'kind', '') = 'cloud' and exists (
+         select 1 from fm1_transitions t join fm1_job_containers c on c.id = t.container_id
+          where c.project_id = new.project_id and t.kind = 'to_completed' and t.state in ('planned', 'confirmed', 'needs_review')) then
+      return new;
+    end if;
+    raise exception 'A completed project is read-only. Reopen it first' using errcode = '23514';
+  end if;
   return new;
 end;
 $$;

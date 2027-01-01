@@ -23,6 +23,31 @@ for (const theme of ["light", "dark"]) for (const [w, h] of [[1280, 900], [390, 
   }
   await page.context().close();
 }
+// add and stop a colleague of another company, as the manager, with the keyboard and the mouse
+{
+  const pg = await newPage(b, { width: 1280, height: 900 }, "light");
+  await login(pg, "lead@e2e.local");
+  await pg.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
+  await pg.getByPlaceholder(/at least two letters/i).fill("pol.w");
+  await pg.keyboard.press("Enter");                                                     // Find by keyboard
+  await pg.getByText("Enginious Local PL").waitFor({ timeout: 8000 });
+  const listed = (await pg.locator("main").innerText()).includes("Enginious Local PL");
+  await pg.screenshot({ path: `${OUT}/documents-find-colleague-light-1280.png`, fullPage: true });
+  await pg.getByRole("button", { name: /^Add pol\.worker to the files/ }).click();
+  await pg.getByRole("button", { name: /^Stop pol\.worker working on files/ }).waitFor({ timeout: 8000 });
+  results.push({ step: "find (keyboard) and add a colleague of another company", foundWithCompany: listed, addedShown: true });
+  await pg.screenshot({ path: `${OUT}/documents-colleague-added-light-1280.png`, fullPage: true });
+  // that colleague now sees the project's files and nothing else
+  const pw = await newPage(b, { width: 1280, height: 900 }, "light");
+  await login(pw, "pol.worker@e2e.local");
+  const viaProject = await pw.goto(`${BASE}/projects/${P}`, { waitUntil: "networkidle" });
+  results.push({ step: "colleague opens the project page itself", bodyHasName: (await pw.locator("body").innerText()).includes("Fictional Hall Fit-out") });
+  await pw.context().close();
+  await pg.getByRole("button", { name: /^Stop pol\.worker working on files/ }).click();
+  await pg.getByText(/No one outside the project team/).waitFor({ timeout: 8000 });
+  results.push({ step: "stop", stopped: true });
+  await pg.context().close();
+}
 // a member (not the manager) sees neither panel nor Remove
 const page = await newPage(b, { width: 1280, height: 900 }, "light");
 await login(page, "emp@e2e.local");

@@ -59,6 +59,8 @@ The live adapters (`live.ts`) exist behind `M365_MIGRATE_LIVE=1` and an acknowle
 ## 7. Verification gaps (named)
 Not run: hosted database (owner), live Graph, tenant acceptance, Preview, Production, CI on the exact head, Master QA. Not built as screens: site-file chooser, technician list, share form, retention report, a command-line `readiness` word for the setup matrix. Not re-run: suites unrelated to these files (reused proof listed in the change-log entry). Signed-in browser screenshots: see the handback.
 
+* **D8 has one named exception (owner to confirm).** While the move of a job folder to Completed is still waiting for its review (`fm1_transitions` kind `to_completed`, state planned, confirmed or needs_review), a person who may already add files may still attach a *Microsoft* file; the review then starts again. Everything else stays frozen, and the freeze applies again once the move is verified. Reason: the earlier tested completion behaviour (`fm_qa3_core` R1 to R5, `fm_qa2_transfers_and_gate` B7) attaches evidence at that moment, and the alternative would be to change those tests. Evidence: the two files pass (row 132 trigger `proj_files_completed_freeze`); the D8 test in `m365-file-governance.rls.test.ts` proves the freeze once no move is pending.
+
 ## 8. Actions that change data (catalogue; indexed here, not counted in the Projects totals)
 
 | Id | Action (code) | Who may (decided where) | Starting state | What it changes | Stop and ask / retry |
