@@ -82,6 +82,24 @@ describe("row 128: an HR employee's own missed finish time", () => {
       .toEqual({ hr_verified_at: null, hr_verification_required: true });
   });
 
+  it("an ordinary short shift HR closed has one exact check in Alerts; only that check clears it", async () => {
+    await setClock("2027-01-14T06:00:00Z");
+    const emp = await staff();
+    const session = await openShift(emp, "2027-01-13T05:00:00Z");
+    await run(hr, "select hr_close_attendance_session($1, $2, $3)", [session, "2027-01-13T08:32:00Z", "Fictional: confirmed by lead"]);
+    const [w] = await windows(emp);
+    expect([w!.days, w!.hr_verification_required]).toEqual([0, true]);
+    expect(await one(`select recorded_seconds::int as s from recovery_windows where id = '${w!.id}'`)).toEqual({ s: 3 * 3600 + 32 * 60 });
+    expect(await alerts(emp)).toEqual([]);
+    expect(await requests(emp)).toEqual([]);
+    const incident = async (who: Person) => (await value<Row[]>(who, "recovery_alert_incidents($1)", [[w!.id]]))[0];
+    expect(await incident(hr)).toMatchObject({ type: "verification", verify: [{ window_id: w!.id, can: true }], shifts: [{ session_id: session, corrected: true, change_reason: "Fictional: confirmed by lead" }] });
+    for (const who of [emp, otherHr]) expect(await incident(who)).toBeUndefined();
+    await run(hr, "select hr_verify_recovery_window($1, 'Confirmed with the lead')", [w!.id]);
+    expect(await incident(hr)).toBeUndefined();
+    expect(await one(`select count(*)::int as n from hr_correction_notices where employee_id = '${emp.employeeId}'`)).toEqual({ n: 1 });
+  });
+
   it("with credit, the sole HR applicant's case goes to their manager, who verifies and approves in one action; nobody verifies their own", async () => {
     await setClock("2027-01-11T06:00:00Z");
     const session = await openShift(hr, "2027-01-09T05:00:00Z"); // Saturday, a rest day
@@ -118,7 +136,7 @@ describe("row 129: acknowledged alerts follow their source", () => {
     await recalc(emp);
     const [alert] = await alerts(emp, "long_work");
     await run(hr, "select acknowledge_recovery_alert($1, 'Seen')", [alert!.id]);
-    const incident = async () => (await value<Row[]>(hr, "recovery_alert_incidents()")).find((i) => i.alert_id === alert!.id);
+    const incident = async () => (await value<Row[]>(hr, "recovery_alert_incidents($1)", [[alert!.id]])).find((i) => i.alert_id === alert!.id);
     expect(await incident()).toMatchObject({ status: "acknowledged", outcome: "verification", employee_id: emp.employeeId });
     expect((await incident())!.shifts).toHaveLength(1);
     // counting changes nothing
@@ -156,8 +174,38 @@ describe("row 129: acknowledged alerts follow their source", () => {
     expect((await value<Row>(hr, "recovery_alerts_reconcile($1, true)", [COMPANY_AE])).moved_to_history).toBe(0);
     expect((await one(`select status from recovery_alerts where id = '${ids[0]}'`)).status).toBe("obsolete");
     expect((await one(`select status from recovery_alerts where id = '${ids[1]}'`)).status).toBe("acknowledged");
-    expect((await value<Row[]>(hr, "recovery_alert_incidents()")).find((i) => i.alert_id === ids[1])).toMatchObject({ outcome: "unmatched" });
-    expect(await value<Row[]>(otherHr, "recovery_alert_incidents()")).toEqual([]);
+    expect((await value<Row[]>(hr, "recovery_alert_incidents($1)", [ids])).find((i) => i.alert_id === ids[1])).toMatchObject({ outcome: "unmatched" });
+    expect(await value<Row[]>(otherHr, "recovery_alert_incidents($1)", [ids])).toEqual([]);
+  });
+  it("a replaced period keeps its warning while the recalculated hours still need someone; the shown set must match what moves", async () => {
+    await setClock("2027-01-27T06:00:00Z");
+    const emp = await staff();
+    await seedSessions(emp, [{ start: "2027-01-24T20:00:00Z", end: "2027-01-25T17:30:00Z", lead: manager.employeeId }]);
+    await recalc(emp);
+    const [alert] = await alerts(emp, "long_work");
+    const period = (await one<{ period_id: string }>(`select period_id from recovery_alerts where id = '${alert!.id}'`)).period_id;
+    await db.seed("alter table recovery_alerts disable trigger recovery_alert_settle");
+    await db.seed(`update recovery_alerts set status = 'acknowledged' where id = '${alert!.id}'`);
+    const state = async () => (await one<{ outcome: string }>(`select outcome from _recovery_alert_state('${alert!.id}')`)).outcome;
+    // superseded with nothing recalculated while the shifts are still there: a person must look, it is not called resolved
+    await db.seed(`set session_replication_role = replica; update recovery_periods set status = 'superseded' where id = '${period}'; set session_replication_role = origin`);
+    expect(await state()).toBe("unmatched");
+    // the recalculated version exists, still needs a check and raised no warning of its own: this warning stays for it
+    await db.seed(`set session_replication_role = replica;
+      insert into recovery_periods select (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'started_at', p.started_at + interval '1 minute', 'status', 'ended', 'has_open_session', false))).* from recovery_periods p where p.id = '${period}';
+      set session_replication_role = origin`);
+    const replacement = (await one<{ id: string }>(`select id from recovery_periods where employee_id = '${emp.employeeId}' and status = 'ended' and id <> '${period}' order by started_at desc limit 1`)).id;
+    await db.seed(`set session_replication_role = replica; update recovery_windows set period_id = '${replacement}' where period_id = '${period}'; set session_replication_role = origin`);
+    expect(await state()).toBe("verification");
+    for (const w of (await windows(emp)).filter((x) => x.hr_verification_required)) await run(hr, "select hr_verify_recovery_window($1, 'Checked')", [w.id]);
+    await db.seed(`update recovery_credit_requests set status = 'cancelled' where employee_id = '${emp.employeeId}'`);
+    expect(await state()).toBe("replaced");
+    const shown = await value<Row>(hr, "recovery_alerts_reconcile($1, false)", [COMPANY_AE]);
+    await expect(value(hr, "recovery_alerts_reconcile($1, true, 'something else')", [COMPANY_AE])).rejects.toThrow(/list changed/);
+    const moved = await value<Row>(hr, "recovery_alerts_reconcile($1, true, $2)", [COMPANY_AE, shown.key]);
+    expect(moved.moved_to_history).toBe(shown.eligible);
+    await db.seed("alter table recovery_alerts enable trigger recovery_alert_settle");
+    expect((await one(`select status from recovery_alerts where id = '${alert!.id}'`)).status).toBe("obsolete");
   });
 });
 

@@ -131,4 +131,4 @@ export const RepayReversal = ({ reversalId, direct }: { reversalId: string; dire
 export const VerifyAndApprove = ({ requestId, revision }: { requestId: string; revision: number }) => (
   <WithReason server={verifyAndApprove} what="your decision" idKey={requestId} name="note" label="What you checked" fields={{ requestId, revision }} actions={[{ label: "Verify & Approve" }]} />
 );
-export const ReconcileAlerts = ({ companyId, label }: { companyId: string; label: string }) => <One server={reconcileAlerts} what="the check" label={label} variant="outline" fields={{ companyId }} />;
+export const ReconcileAlerts = ({ companyId, expected, label }: { companyId: string; expected: string; label: string }) => <One server={reconcileAlerts} what="the check" label={label} variant="outline" fields={{ companyId, expected }} />;

@@ -19,6 +19,18 @@ const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:
 /** How far back an attendance exception is looked for: the same two months the profile lists. */
 const ATTENDANCE_LOOKBACK_DAYS = 60;
 
+/** Every live working-time alert, a page at a time: none is silently left off the list. Past the bound the read is reported as failed. */
+async function allLiveAlerts<T>(query: () => { range(from: number, to: number): PromiseLike<{ data: T[] | null; error: { message: string } | null }> }) {
+  const rows: T[] = [];
+  for (let page = 0; page < 10; page += 1) {
+    const { data, error } = await query().range(page * 500, page * 500 + 499);
+    if (error) return { data: null, error };
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < 500) return { data: rows, error: null };
+  }
+  return { data: rows, error: { message: "more working-time alerts than can be listed" } };
+}
+
 /**
  * Reads every source of the HR queue through row-level security (no company filter is added here: RLS decides what each viewer sees, exactly as the Alerts page always did) and
  * turns it into queue items with the shared builders. `employeeId` narrows every source to one person (the profile); `companyId` narrows to one company (the Alerts filter, applied
@@ -43,7 +55,7 @@ export async function loadHrQueue(opts: { grants: readonly RoleGrant[]; today: s
     scope(supabase.from("identity_documents").select("id, employee_id, document_type, expiry_date, created_at")),
     scope(supabase.from("attendance_records").select("id, employee_id, work_date").not("presence_conflict", "is", null).gte("work_date", lookback)),
     scope(supabase.from("recovery_windows").select("id, employee_id, starting_local_date").eq("hr_verification_required", true).is("hr_verified_at", null).gte("starting_local_date", lookback)),
-    scope(supabase.from("recovery_alerts").select("id, company_id, employee_id, alert_type, triggered_at, status, acknowledged_at, acknowledgement_note").in("status", ["open", "acknowledged"]).order("triggered_at", { ascending: false }).limit(100)),
+    allLiveAlerts(() => scope(supabase.from("recovery_alerts").select("id, company_id, employee_id, alert_type, triggered_at, status, acknowledged_at, acknowledgement_note").in("status", ["open", "acknowledged"]).order("triggered_at", { ascending: false }).order("id"))),
     scope(supabase.from("hr_queue_acknowledgements").select("kind, source_id, source_date, acknowledged_at, note")),
     employeeId || !canReviewAiDrafts(opts.grants) ? Promise.resolve({ data: [] as never[], error: null }) : supabase.from("ai_drafts").select("id, entity_type, proposed_action, created_by_agent, created_at").eq("status", "draft").order("created_at", { ascending: true }),
     // Open exits (scheduled, or in force with the access cutoff not yet applied). Whether one is overdue is judged in code from its dates. RLS shows them to HR Admin, CEO and CTO of the company.

@@ -4,7 +4,7 @@ grant execute on function public.hr_self_clock_propose(uuid,timestamptz,text) to
 grant execute on function public.hr_self_clock_decide(uuid,integer,boolean,text) to authenticated;
 grant execute on function public.hr_self_clock_finish(uuid,integer) to authenticated;
 grant execute on function public.recovery_verify_and_approve(uuid,text,integer) to authenticated;
-grant execute on function public.recovery_alerts_reconcile(uuid,boolean) to authenticated;
+grant execute on function public.recovery_alerts_reconcile(uuid,boolean,text) to authenticated;
 grant execute on function public.leave_hr_direct_decide(uuid,boolean,text) to authenticated;
 grant execute on function public.leave_founder_cover(uuid,uuid,text) to authenticated;
 grant execute on function public.expense_founder_clear(uuid,integer,text) to authenticated;

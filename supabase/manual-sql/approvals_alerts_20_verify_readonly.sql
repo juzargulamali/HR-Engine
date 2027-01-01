@@ -16,7 +16,7 @@ with e(fn, after) as (values
 ), api(fn) as (values
   ('public.hr_self_clock_propose(uuid,timestamptz,text)'), ('public.hr_self_clock_decide(uuid,integer,boolean,text)'), ('public.hr_self_clock_finish(uuid,integer)'), ('public.hr_self_clock_list()'),
   ('public.recovery_verify_and_approve(uuid,text,integer)'), ('public.recovery_review_facts(uuid[])'),
-  ('public.recovery_alert_incidents()'), ('public.recovery_alerts_reconcile(uuid,boolean)'),
+  ('public.recovery_alert_incidents(uuid[])'), ('public.recovery_alerts_reconcile(uuid,boolean,text)'),
   ('public.leave_manager_steps_waiting()'), ('public.leave_hr_direct_decide(uuid,boolean,text)'), ('public.leave_founder_cover_options()'), ('public.leave_founder_cover(uuid,uuid,text)'), ('public.pay_change_steps(uuid[])'),
   ('public.expense_founder_clear(uuid,integer,text)'), ('public.expense_direct_reserve(uuid)'), ('public.expense_direct_proof(uuid,date,text,text,text,uuid)'), ('public.expense_direct_confirm(uuid,uuid)'),
   ('public.expense_direct_release(uuid,text)'), ('public.expense_direct_reconcile(uuid,boolean,text,uuid)'), ('public.expense_direct_unsure(uuid,text)'), ('public.expense_reversal_report(uuid,numeric,date,text,text,text)'),

@@ -60,6 +60,8 @@ export interface QueueItem {
   sourceId: string;
   /** The contract end / probation end / expiry / work date the item is about (an acknowledgement belongs to this date). */
   sourceDate: string | null;
+  /** Other warnings about the same incident, marked as seen with this one. */
+  alsoIds?: string[];
   employeeId: string | null;
   employeeName: string | null;
   companyId: string | null;

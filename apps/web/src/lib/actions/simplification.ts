@@ -49,12 +49,12 @@ export async function verifyAndApprove(_p: RoundAState, form: FormData): Promise
   return call("recovery_verify_and_approve", { p_request_id: d.data.requestId, p_note: d.data.note, p_revision: d.data.revision ?? null }, "Hours verified and Recovery Leave approved.");
 }
 export async function reconcileAlerts(_p: RoundAState, form: FormData): Promise<RoundAState> {
-  const d = parse({ companyId: id }, form);
-  if (!d.success) return invalid("Choose a company.");
+  const d = parse({ companyId: id, expected: z.string().regex(/^[0-9a-f]{32}$/) }, form);
+  if (!d.success) return invalid("Reload the page and try again.");
   const supabase = await createClient();
-  const { data, error } = await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc("recovery_alerts_reconcile", { p_company_id: d.data.companyId, p_apply: true });
+  const { data, error } = await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc("recovery_alerts_reconcile", { p_company_id: d.data.companyId, p_apply: true, p_expected: d.data.expected });
+  revalidatePath("/alerts"); // also after a refusal, so the number shown is read again
   if (error) return { error: plainMessage(error.message), done: null };
-  revalidatePath("/alerts");
   const moved = Number((data as { moved_to_history?: number } | null)?.moved_to_history ?? 0);
   return { error: null, done: moved === 0 ? "Checked. No resolved alert was left in the list." : `${moved} resolved ${moved === 1 ? "alert" : "alerts"} moved to history.` };
 }

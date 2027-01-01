@@ -6,7 +6,7 @@ revoke execute on function public.hr_self_clock_propose(uuid,timestamptz,text) f
 revoke execute on function public.hr_self_clock_decide(uuid,integer,boolean,text) from authenticated;
 revoke execute on function public.hr_self_clock_finish(uuid,integer) from authenticated;
 revoke execute on function public.recovery_verify_and_approve(uuid,text,integer) from authenticated;
-revoke execute on function public.recovery_alerts_reconcile(uuid,boolean) from authenticated;
+revoke execute on function public.recovery_alerts_reconcile(uuid,boolean,text) from authenticated;
 revoke execute on function public.leave_hr_direct_decide(uuid,boolean,text) from authenticated;
 revoke execute on function public.leave_founder_cover(uuid,uuid,text) from authenticated;
 revoke execute on function public.expense_founder_clear(uuid,integer,text) from authenticated;

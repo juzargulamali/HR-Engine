@@ -146,7 +146,14 @@ begin
     update public.hr_self_clock_proposals set status = 'applied', applied_at = now(), applied_by = auth.uid(), hold_reason = null where id = p.id;
     return 'applied';
   exception when others then
-    update public.hr_self_clock_proposals set status = 'approved_held', hold_reason = left(sqlerrm, 500) where id = p.id;
+    -- people get the reason in plain words; the database message goes to the server log only
+    raise warning 'own clock-out % held: %', p.id, sqlerrm;
+    update public.hr_self_clock_proposals set status = 'approved_held', hold_reason = case
+        when sqlerrm ilike '%payroll%' then 'These hours are already used by payroll. HR records the correction, then the approver presses Apply now.'
+        when sqlerrm ilike '%credit%' or sqlerrm ilike '%balance%' then 'Recovery Leave already given for that day would have to change. HR settles that first, then the approver presses Apply now.'
+        when sqlerrm ilike '%overlap%' then 'The time overlaps another shift. HR corrects that shift, then the approver presses Apply now.'
+        else 'Another record for that day has to be settled first. HR checks it in Attendance, then the approver presses Apply now.' end
+      where id = p.id;
     return 'approved_held';
   end;
 end $$;
