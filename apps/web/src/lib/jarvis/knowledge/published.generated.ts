@@ -5133,12 +5133,12 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "file access another company",
       "stop someone working on files"
     ],
-    "summary": "The project's manager can let an active colleague from any company open and add working files for this project. It gives no other access: the colleague does not see the team, tasks, budget or chat.",
+    "summary": "The project's manager can let an active colleague from any company open and add working files for this project. It gives no other access: the colleague does not see the team, tasks, budget or chat. The colleague finds the project's files on My Day under Files shared with you. They press Open to view a file, and Add from the working folder to put a file they saved there into the project. They cannot remove or restore files.",
     "steps": [
       "Open the project, then the Documents tab.",
       "In Colleagues working on files, type at least two letters of the colleague's name under Add a colleague and press Find. The list shows each match with their company.",
       "Press Add beside the right person.",
-      "To stop them, press Stop beside their name. They can no longer open the files from their next click."
+      "To stop them, press Stop beside their name. They can no longer open the files from their next click. On a finished project you can still stop someone, but not add anyone."
     ],
     "links": [
       {
@@ -5147,7 +5147,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       }
     ],
     "screens": [
-      "/projects/[id]/documents"
+      "/projects/[id]/documents",
+      "/"
     ]
   },
   {
@@ -5168,6 +5169,64 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open the project's Documents tab and press Remove beside the file.",
       "Read what the page says, then press Confirm remove, or Keep to leave it.",
       "To bring a file back, press Restore under Removed files. If the file is gone or has moved in Microsoft 365, the page says so and nothing is restored."
+    ],
+    "links": [
+      {
+        "label": "Projects",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/documents"
+    ]
+  },
+  {
+    "id": "projects-files-site-technician",
+    "area": "projects",
+    "title": "Choose the files a site-only technician can open",
+    "keywords": [
+      "site only technician files",
+      "which files can the technician open",
+      "site crew files",
+      "technician view only",
+      "site file access expires"
+    ],
+    "summary": "A site-only technician opens only the working files the project's manager picks for that assignment. They can view them, not change or remove them, and access ends when the assignment ends, or earlier if you withdraw it.",
+    "steps": [
+      "Open the project's Plan and find the site activity with the crew.",
+      "Press Files for site-only crew, tick up to 20 files for each person and press Save.",
+      "The technician sees the short list on My Day under Files shared with you, each with the time access ends.",
+      "To take a file away, untick it and save. On a finished project you can only take files away. A file withdrawn or expired does not come back when the project is reopened."
+    ],
+    "links": [
+      {
+        "label": "Projects",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/plan",
+      "/site-assignments",
+      "/"
+    ]
+  },
+  {
+    "id": "projects-files-share-outside",
+    "area": "projects",
+    "title": "Share a file with someone outside the company",
+    "keywords": [
+      "share a file outside the company",
+      "send a file to a client",
+      "external sharing",
+      "end sharing",
+      "link for a client"
+    ],
+    "summary": "Outside sharing is off unless the company has switched it on, and only the project's manager, or a Sales employee the manager has allowed, sees it. One file goes to one named person, view only, for 7 days, as a copy of the version saved at that moment.",
+    "steps": [
+      "Open the project's Documents tab, choose the file under Share a file outside the company and type the person's e-mail address.",
+      "Press Review, read who can open what and until when, then press Share. The link is shown once: send it to that person.",
+      "If the page says it could not confirm whether the file was shared, press Try again. It finishes or removes what was started and never sends a second invitation.",
+      "To stop sharing, press End sharing beside the entry in the history."
     ],
     "links": [
       {
