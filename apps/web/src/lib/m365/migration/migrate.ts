@@ -47,14 +47,17 @@ export type MigrationDeps = {
 };
 export type Outcome =
   | "would_copy" | "already_migrated" | "migrated" | "copied_verified"
-  | "skipped_removed" | "skipped_orphan" | "skipped_in_progress" | "skipped_shared" | "absent" | "newer_reference_exists"
+  | "skipped_removed" | "skipped_orphan" | "skipped_in_progress" | "skipped_shared" | "skipped_temporary" | "skipped_quarantined" | "absent" | "newer_reference_exists"
   | "library_unready" | "retry" | "mismatch" | "destination_wrong" | "access_unproven"
   | "ownership_conflict" | "ambiguous_mapping" | "mapping_conflict" | "invalid_row" | "record_unproven" | "record_mismatch" | "inventory_unreconciled";
 export type RowReport = { key: string; module: string; companyId: string; outcome: Outcome; detail?: string };
 export type Report = { mode: "dry-run" | "apply"; rows: RowReport[]; totals: Record<string, number>; byModule: Record<string, Record<string, number>>; byCompany: Record<string, Record<string, number>>; retirementBlocked: boolean; blockers: string[] };
 
 const DEFAULT_MAX = 25 * 1024 * 1024;
-const BLOCKING: Outcome[] = ["skipped_orphan", "skipped_removed", "mismatch", "destination_wrong", "access_unproven", "absent", "skipped_shared", "skipped_in_progress", "library_unready", "retry", "newer_reference_exists", "invalid_row", "record_unproven", "record_mismatch", "inventory_unreconciled", "ownership_conflict", "ambiguous_mapping", "mapping_conflict"];
+/** Quarantined and temporary objects are HELD by the reviewed manifest; the engine itself also refuses them, so a transfer or a transition can never copy or register one whatever a manifest says. */
+export const QUARANTINE_BUCKETS = ["crm-quarantine", "proj-quarantine"];
+export const TEMP_PATH = /(^|\/)(tmp|temp|\.tmp)(\/|$)|\.(part|tmp|crdownload)$/i;
+const BLOCKING: Outcome[] = ["skipped_temporary", "skipped_quarantined", "skipped_orphan", "skipped_removed", "mismatch", "destination_wrong", "access_unproven", "absent", "skipped_shared", "skipped_in_progress", "library_unready", "retry", "newer_reference_exists", "invalid_row", "record_unproven", "record_mismatch", "inventory_unreconciled", "ownership_conflict", "ambiguous_mapping", "mapping_conflict"];
 
 /**
  * AUTHORITATIVE OWNERSHIP of an old path. The old stores keep the owning company as the first segment of the path (HR buckets, Sales, Projects and logos alike), and HR letters, documents, identity,
@@ -117,6 +120,8 @@ export async function migrate(deps: MigrationDeps, rows: MigrationRow[], opts: M
     const k = klass.get(`${r.key}#${r.recordId}`)!;
     const base = { key: r.key, module: r.module, companyId: r.companyId };
     const done = (outcome: Outcome, detail?: string): RowReport => ({ ...base, outcome, ...(detail ? { detail } : {}) });
+    if (QUARANTINE_BUCKETS.includes(r.bucket)) return done("skipped_quarantined");
+    if (TEMP_PATH.test(r.path)) return done("skipped_temporary");
     if (k === "removed") return done("skipped_removed");
     if (k === "orphan") return done("skipped_orphan");
     if (k === "in_progress") return done("skipped_in_progress");

@@ -4,7 +4,7 @@
 import { sha256Hex } from "../hash";
 import { GROUP_OF, type AccessGroup } from "../private-store";
 import { rowId } from "./checkpoints";
-import { ambiguousMappings, classify, pathOwnerConflict, reconcileInventory, rowRefusal, type MigrationDeps, type MigrationRow } from "./migrate";
+import { QUARANTINE_BUCKETS, TEMP_PATH, ambiguousMappings, classify, pathOwnerConflict, reconcileInventory, rowRefusal, type MigrationDeps, type MigrationRow } from "./migrate";
 import { rowProblem } from "./validity";
 
 export type RowClass =
@@ -16,8 +16,7 @@ export type ManifestRow = { id: string; module: string; company: string; family:
 export type LibraryIdentity = { company: string; group: AccessGroup; tenantHash: string; siteHash: string; driveHash: string; rootHash: string };
 export type Manifest = { version: 1; rows: ManifestRow[]; libraries: LibraryIdentity[]; counts: Record<string, number>; listingProblems: string[]; hash: string };
 
-export const QUARANTINE_BUCKETS = ["crm-quarantine", "proj-quarantine"];
-const TEMP = /(^|\/)(tmp|temp|\.tmp)(\/|$)|\.(part|tmp|crdownload)$/i;
+export { QUARANTINE_BUCKETS };
 const short = (v: string) => sha256Hex(new TextEncoder().encode(v)).slice(0, 16);
 export const manifestHash = (m: Pick<Manifest, "rows" | "libraries" | "listingProblems">) =>
   sha256Hex(new TextEncoder().encode(JSON.stringify({ r: [...m.rows].sort((a, b) => a.id.localeCompare(b.id)), l: [...m.libraries].sort((a, b) => `${a.company}${a.group}`.localeCompare(`${b.company}${b.group}`)), p: m.listingProblems })));
@@ -26,7 +25,7 @@ export const manifestHash = (m: Pick<Manifest, "rows" | "libraries" | "listingPr
 export async function classifyRow(deps: MigrationDeps, rows: MigrationRow[], r: MigrationRow, ctx = { klass: classify(rows), amb: ambiguousMappings(rows) }): Promise<{ class: RowClass; sha256: string | null; size: number | null }> {
   const none = (c: RowClass) => ({ class: c, sha256: null, size: null });
   if (QUARANTINE_BUCKETS.includes(r.bucket)) return none("quarantined");
-  if (TEMP.test(r.path)) return none("temporary");
+  if (TEMP_PATH.test(r.path)) return none("temporary");
   const k = ctx.klass.get(`${r.key}#${r.recordId}`)!;
   if (k === "removed") return none("removed");
   if (k === "orphan") return none("orphaned");

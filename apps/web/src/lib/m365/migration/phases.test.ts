@@ -6,13 +6,13 @@ import { FakeDrive } from "../fake";
 import { sha256Hex } from "../hash";
 import type { AccessGroup, Family, PrivateLibrary, RefRow, RefStore } from "../private-store";
 import type { CloudFilePort } from "../types";
-import { MemoryCheckpoints, type MigrationDeps, type MigrationRow } from "./migrate";
+import { MemoryCheckpoints, StageCrash, type MigrationDeps, type MigrationRow } from "./migrate";
 import { strictSharePoint } from "./strict";
 import { factsFromRows } from "./record-facts.fixture";
 import { buildManifest, driftOf, parseApproval, type Approval, type Manifest } from "./manifest";
 import { acquireLock, findingsOf, runGuarded, runInventory, runVerify } from "./phases";
 import { earliestReview, eligibilityReport, retentionStart } from "./retention";
-import { recoveryFor } from "./recovery";
+import { recoveryFor, restoreOriginals } from "./recovery";
 import { integrityOf } from "./evidence";
 import { listAllKeys, ListingError, supabaseLister, type ObjectLister } from "./listing";
 import { liveGate, liveTarget } from "./live";
@@ -32,7 +32,7 @@ class Refs implements RefStore {
   }
   async current(f: Family, r: string, s: string) { return this.rows.find((x) => x.family === f && x.record_id === r && x.slot === s && x.state === "confirmed") ?? null; }
   async bySource(k: string) { return this.rows.find((x) => x.legacy === k && x.state === "confirmed") ?? null; }
-  async remove() { return false; }
+  async remove(_actor: string, id: string) { const r = this.rows.find((x) => x.id === id && x.state === "confirmed"); if (r) r.state = "removed"; return !!r; }
 }
 let drives: Record<AccessGroup, FakeDrive>; let refs: Refs; let old: Map<string, Uint8Array>; let cp: MemoryCheckpoints; let lost = false; let corrupt = false; let uploads = 0;
 const grant = (d: FakeDrive, ids = ["grp-1"]) => d.setPermissions(d.rootId, { entries: ids.map((id) => ({ kind: "group" as const, id, roles: ["read"] })) });
@@ -314,6 +314,71 @@ describe("D10 listing and live adapters (local fakes at the transport boundary o
 
 describe("D10 command words", () => {
   const mkTarget = () => { const base = fixtureTarget(); return { ...base, accessPolicy: () => ({ readers: ["grp-1"] }), library: async (g: AccessGroup) => ({ ok: true as const, lib: { group: g, tenantRef: "t", siteRef: `s-${g}`, driveId: drives[g].driveId, rootItemId: drives[g].rootId } as PrivateLibrary, port: strictSharePoint(drives[g]) as CloudFilePort }), fetchImpl: deps().fetchImpl, refs }; };
+  it("a FRESH paginated listing drives the whole rehearsal: temporary, quarantined and unresolved objects stay held through transfer and transition, and a later writer stops the run", async () => {
+    const rows = [
+      put(row(1)), put(row(2)),                                                                                         // ready
+      put(row(3, { key: `employee-documents/${C}/e3/tmp/f3.pdf.part`, path: `${C}/e3/tmp/f3.pdf.part` })),           // temporary
+      put(row(4, { key: `crm-quarantine/${C}/q4/f.pdf`, bucket: "crm-quarantine", path: `${C}/q4/f.pdf`, family: "crm_working_file", module: "Sales" })),   // quarantined
+      put(row(5, { state: "orphan" })),                                                                                 // unresolved: no record points at it
+    ];
+    writeFileSync(join(dir, "inv.json"), JSON.stringify({ version: 1, rows }));
+    const pages: string[] = []; const listed = (): { bucket: string; path: string }[] => [...old.keys()].map((k) => ({ bucket: k.split("/")[0]!, path: k.split("/").slice(1).join("/") }));
+    const lister = { async list(bucket: string, prefix: string, cursor: string | null, limit: number) {
+      pages.push(`${bucket}|${prefix}|${cursor ?? ""}`);
+      const under = listed().filter((o) => o.bucket === bucket && (prefix === "" || o.path.startsWith(`${prefix}/`)));
+      const names = new Map<string, boolean>(); for (const o of under) { const rest = prefix ? o.path.slice(prefix.length + 1) : o.path; const [head, ...more] = rest.split("/"); names.set(head!, more.length > 0); }
+      const all = [...names.entries()].sort(([a], [b]) => a.localeCompare(b)); const off = cursor ? Number(cursor) : 0;
+      return { entries: all.slice(off, off + limit).map(([name, isFolder]) => ({ name, isFolder })), next: off + limit < all.length ? String(off + limit) : null };
+    } };
+    const out: string[] = []; const hooks = { log: (l: string) => out.push(l), lister, source: { read: async (b: string, p: string) => old.get(`${b}/${p}`) ?? null }, recordFacts: factsFromRows(() => seen), makeFixtureTarget: mkTarget as never };
+    const common = ["--target", "fixture", "--inventory", join(dir, "inv.json"), "--source-listing", "fresh"];
+    expect(await runPhaseCli(["inventory", ...common, "--manifest", join(dir, "m.json")], hooks)).toBe(0);
+    expect(pages.length).toBeGreaterThan(2);                                                                             // folders were walked and listed in pages
+    const m = JSON.parse(readFileSync(join(dir, "m.json"), "utf8")) as Manifest;
+    expect(m.counts).toMatchObject({ ready: 2, temporary: 1, quarantined: 1, orphaned: 1 }); expect(m.listingProblems).toEqual([]);
+    writeFileSync(join(dir, "appr.json"), JSON.stringify(approve(m, { phases: ["transfer", "transition"] })));
+    const w = [...common, "--manifest", join(dir, "m.json"), "--approval", join(dir, "appr.json"), "--checkpoint", join(dir, "cp.json")];
+    // a LATER WRITER: a new object appears in the old store after the review. The fresh listing sees it, the inventory does not name it: nothing is written.
+    old.set(`employee-documents/${C}/late/new.pdf`, text("late")); const copiesBefore = await files();
+    expect(await runPhaseCli(["transfer", ...w], hooks)).toBe(2); expect(out.join(" ")).toMatch(/listing_unreconciled|row_set_changed/); expect(await files()).toBe(copiesBefore); expect(refs.rows).toHaveLength(0);
+    old.delete(`employee-documents/${C}/late/new.pdf`);
+    expect(await runPhaseCli(["transfer", ...w, "--evidence", join(dir, "e1.json")], hooks)).toBe(1);                   // two copies verified; the held rows block retirement
+    expect(await files()).toBe(2); expect(refs.rows).toHaveLength(0);
+    expect(await runPhaseCli(["transition", ...w, "--evidence", join(dir, "e2.json")], hooks)).toBe(1);                 // two references recorded; still blocked by the three holds
+    expect(refs.rows.filter((r) => r.state === "confirmed")).toHaveLength(2); expect(await files()).toBe(2);             // nothing was made for a held object
+    const held = m.rows.filter((r) => r.hold).map((r) => r.id).sort(); expect(held).toHaveLength(3);
+    for (const e of ["e1.json", "e2.json"]) { const ev = JSON.parse(readFileSync(join(dir, e), "utf8")) as { rows: { id: string; outcome: string }[] }; for (const r of ev.rows.filter((x) => held.includes(x.id))) expect(r.outcome).toMatch(/^skipped_|absent|in_progress/); }
+    // 30 days later the review is still refused because of the holds
+    expect(await runPhaseCli(["verify", ...common, "--manifest", join(dir, "m.json"), "--evidence", join(dir, "ev.json")], hooks)).toBe(1);
+  });
+  it("RECOVERY on fictional data: an interrupted registration resumes with the totals kept; a switched reference is restored to the held original; a copy-only item and a Microsoft-only file are told apart; nothing is deleted", async () => {
+    const a = put(row(1)), b = put(row(2)), c = put(row(3)); const rows = [a, b, c]; const listing = rows.map((r) => r.key);
+    const m = await runInventory(deps(), rows, listing); const appr = approve(m, { phases: ["transfer", "transition"] });
+    expect((await runGuarded(deps(), rows, { reviewed: m, approval: appr, phase: "transfer", listing })).report!.totals).toEqual({ copied_verified: 3 });
+    // the registration is interrupted after the first record (a power cut), then resumed under the same approval and checkpoint
+    let n = 0;
+    await expect(runGuarded(deps({ onStage: (_k, s) => { if (s === "registered" && ++n === 1) throw new StageCrash("power cut"); } }), rows, { reviewed: m, approval: appr, phase: "transition", listing })).rejects.toBeInstanceOf(StageCrash);
+    expect(refs.rows.filter((r) => r.state === "confirmed")).toHaveLength(1);
+    const copiesBefore = await files();
+    const done = await runGuarded(deps(), rows, { reviewed: m, approval: appr, phase: "transition", listing });
+    expect(done.report!.totals).toEqual({ already_migrated: 1, migrated: 2 }); expect(refs.rows.filter((r) => r.state === "confirmed")).toHaveLength(3);
+    expect(await files()).toBe(copiesBefore);                                                                             // the resume made no second copy
+    // a Microsoft-only file created after the cutover (no old original) and a copy that was never registered
+    const newer = { ...row(9), key: `employee-documents/${C}/e9/new.pdf`, path: `${C}/e9/new.pdf` } as MigrationRow;
+    refs.rows.push({ ...refs.rows[0]!, id: "rnew", record_id: rec(9), legacy: null, state: "confirmed" });
+    // item c is switched back first; item b's original changes after the copy; item a stays switched
+    refs.rows.find((r) => r.legacy === c.key)!.state = "confirmed";
+    old.set(`${b.bucket}/${b.path}`, text("changed after the copy"));
+    const orphanCopy = put(row(8));                                                                                       // present in the old store, never copied or registered
+    const rep = await restoreOriginals({ refs, source: { read: async (bk, p) => old.get(`${bk}/${p}`) ?? null }, actor: "owner" }, [a, b, c, orphanCopy, newer], new Set([newer.key]));
+    expect(rep.rows.map((r) => r.outcome)).toEqual(["restored_to_original", "blocked_original_changed", "restored_to_original", "nothing_to_restore_copy_only", "kept_new_in_microsoft"]);
+    expect(rep).toMatchObject({ deletes: 0, totals: { restored_to_original: 2, blocked_original_changed: 1, nothing_to_restore_copy_only: 1, kept_new_in_microsoft: 1 } });
+    expect(refs.rows.filter((r) => r.legacy === a.key || r.legacy === c.key).every((r) => r.state === "removed")).toBe(true);        // pointed back; the history row stays
+    expect(refs.rows.find((r) => r.legacy === b.key)!.state).toBe("confirmed");                                           // blocked: not touched
+    expect(refs.rows.find((r) => r.id === "rnew")!.state).toBe("confirmed");                                              // the Microsoft-only file is never reversed
+    expect(old.has(`${a.bucket}/${a.path}`) && old.has(`${c.bucket}/${c.path}`)).toBe(true); expect(await files()).toBe(copiesBefore);           // nothing deleted anywhere
+    expect((await restoreOriginals({ refs, source: { read: async (bk, p) => old.get(`${bk}/${p}`) ?? null }, actor: "owner" }, [a, c], new Set())).totals).toEqual({ nothing_to_restore_copy_only: 2 });   // running it again changes nothing more
+  });
   it("refuses a live target unless every owner gate holds, contacting nothing; offers no word for cutover, retirement or deletion", async () => {
     const out: string[] = []; const live = vi.fn();
     for (const word of ["cutover", "delete", "purge", "retire"]) expect(await runPhaseCli([word], { log: (l) => out.push(l) })).toBe(2);

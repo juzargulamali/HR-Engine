@@ -1,7 +1,7 @@
 // D10: the command words of the separate phases:  inventory | transfer | transition | verify | retention.
 // Every run is a dry, read-only or bound run; there is NO command for the global write cutover, the end of legacy reads, or deletion. Targets: fixture and simulated (local) and live. A live target is built
 // only when liveGate holds (see live.ts) and is never built by a test against a real service. Output carries counts, opaque ids and fixed words only.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { AccessPolicyError, parseAccessPolicy, type AccessPolicy } from "./access";
 import { FileCheckpoints } from "./checkpoints";
 import { evidenceOf } from "./evidence";
@@ -13,6 +13,8 @@ import { eligibilityReport, type RetentionLedger } from "./retention";
 import { directorySource } from "./source";
 import { fixtureTarget, simulatedTarget, type CliHooks, type CliTarget } from "./cli";
 import { liveGate, liveTargetFromEnv, type LiveTarget } from "./live";
+import { directoryLister, listAllKeys, ListingError, type ObjectLister } from "./listing";
+import { QUARANTINE_BUCKETS } from "./manifest";
 import type { MigrationDeps, SourcePort } from "./migrate";
 import type { RecordFacts } from "./validity";
 import { setupMatrix, type Probe } from "../setup-matrix";
@@ -20,10 +22,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 const WORDS = ["readiness", "inventory", "transfer", "transition", "verify", "retention"] as const;
 type Word = typeof WORDS[number];
-const KNOWN = new Set(["--target", "--inventory", "--objects", "--checkpoint", "--evidence", "--access-policy", "--source-listing", "--sim-state", "--record-facts", "--manifest", "--approval", "--ledger", "--later-change-at", "--recovery-open", "--transition-verified-at", "--cutover-accepted-at", "--concurrency"]);
+const KNOWN = new Set(["--target", "--inventory", "--objects", "--checkpoint", "--evidence", "--access-policy", "--source-listing", "--buckets", "--sim-state", "--record-facts", "--manifest", "--approval", "--ledger", "--later-change-at", "--recovery-open", "--transition-verified-at", "--cutover-accepted-at", "--concurrency"]);
 const write = (file: string, data: unknown) => { const tmp = `${file}.tmp`; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, file); };
 
-export type PhaseHooks = CliHooks & { now?: () => Date; live?: () => Promise<LiveTarget>; readiness?: { admin: Pick<SupabaseClient, "rpc" | "from">; tenantId: string; probe?: Probe } };
+export type PhaseHooks = CliHooks & { now?: () => Date; live?: () => Promise<LiveTarget>; lister?: ObjectLister; readiness?: { admin: Pick<SupabaseClient, "rpc" | "from">; tenantId: string; probe?: Probe } };
 
 export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promise<number> {
   const log = hooks.log ?? ((l: string) => console.log(l));
@@ -86,7 +88,8 @@ export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promi
   if (targetKind !== "live" && !objects && !hooks.source) { log("Refused: --objects is required for a local target."); return 2; }
   let rows; try { rows = parseInventory(readFileSync(inv, "utf8")); } catch (e) { log(e instanceof InventoryError ? `Refused: ${e.message}` : "Refused: the inventory could not be read."); return 2; }
   let listing: string[] | undefined; const lf = f.get("--source-listing");
-  if (lf) { try { listing = parseListing(readFileSync(lf, "utf8")); } catch { log("Refused: the source listing could not be read."); return 2; } }
+  const freshListing = lf === "fresh";          // "--source-listing fresh": list the old store NOW (paginated, read only) instead of reading a supplied file
+  if (lf && !freshListing) { try { listing = parseListing(readFileSync(lf, "utf8")); } catch { log("Refused: the source listing could not be read."); return 2; } }
   let policy: AccessPolicy | null = null; const pf = f.get("--access-policy");
   if (pf) { try { policy = parseAccessPolicy(readFileSync(pf, "utf8")); } catch (e) { log(e instanceof AccessPolicyError ? `Refused: ${e.message}` : "Refused: the access evidence could not be read."); return 2; } }
   let recordFacts: RecordFacts | undefined = hooks.recordFacts; const rf = f.get("--record-facts");
@@ -102,17 +105,24 @@ export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promi
     if (!policy && !hooks.makeFixtureTarget) { log("Refused: this phase needs --access-policy (the owner's list of who may read each company's files). Nothing was changed."); return 2; }
   }
 
-  let target: CliTarget; let source: SourcePort;
+  let target: CliTarget; let source: SourcePort; let lister: ObjectLister | undefined = hooks.lister;
   try {
     if (targetKind === "live") {
       const gate = liveGate({ env, phase: word, manifestHash: reviewed?.hash ?? (manFile && existsSync(manFile) ? (JSON.parse(readFileSync(manFile, "utf8")) as Manifest).hash : undefined) });
       if (!gate.ok) { log(`Refused: the live run is not switched on by the owner (${gate.open}). Nothing was contacted or changed.`); return 2; }
       const live = await (hooks.live ?? (() => liveTargetFromEnv(env)))();
-      target = live.target; source = hooks.source ?? live.source;
+      target = live.target; source = hooks.source ?? live.source; lister ??= live.lister;
     } else {
       const ctx = { policy, companyIds: [...new Set(rows.map((r) => r.companyId))] };
       target = targetKind === "simulated" ? await simulatedTarget(ctx, f.get("--sim-state") ?? "", hooks, env) : (hooks.makeFixtureTarget ?? fixtureTarget)(ctx);
       source = hooks.source ?? directorySource(objects!);
+      if (objects) lister ??= directoryLister(objects, { readdir: (d) => readdirSync(d, { withFileTypes: true }).map((e) => ({ name: e.name, isDirectory: e.isDirectory() })) });
+    }
+    if (freshListing) {
+      if (!lister) { log("Refused: there is nothing to list (give --objects for a local run)."); return 2; }
+      // every bucket the inventory uses, the quarantine buckets, and any the owner adds: an object in one of them that the inventory does not name is a LATER WRITER and stops the run as an unreconciled listing
+      const buckets = [...new Set([...rows.map((r) => r.bucket), ...QUARANTINE_BUCKETS, ...(f.get("--buckets")?.split(",").map((b) => b.trim()).filter(Boolean) ?? [])])].sort();
+      try { listing = await listAllKeys(lister, buckets); } catch (e) { log(e instanceof ListingError ? `Refused: ${e.message}` : "Refused: the old store could not be listed. Nothing was changed."); return 2; }
     }
   } catch (e) { log(e instanceof Error && e.message.startsWith("Refused:") ? e.message : "Refused: the target could not be prepared. Nothing was changed."); return 2; }
 

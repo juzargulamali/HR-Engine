@@ -39,3 +39,15 @@ export function supabaseLister(client: StorageListClient): ObjectLister {
     },
   };
 }
+
+/** A LOCAL lister over a directory laid out <root>/<bucket>/<path>, with the same paging and folder behaviour as the storage list call. Read only; never leaves the root. Used by the local rehearsal. */
+export function directoryLister(root: string, read: { readdir: (p: string) => { name: string; isDirectory: boolean }[] }): ObjectLister {
+  return {
+    async list(bucket, prefix, cursor, limit) {
+      const all = read.readdir(`${root}/${bucket}${prefix ? `/${prefix}` : ""}`).sort((a, b) => a.name.localeCompare(b.name));
+      const offset = cursor ? Number(cursor) : 0;
+      const page = all.slice(offset, offset + limit);
+      return { entries: page.map((e) => ({ name: e.name, isFolder: e.isDirectory })), next: offset + limit < all.length ? String(offset + limit) : null };
+    },
+  };
+}
