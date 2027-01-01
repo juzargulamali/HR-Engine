@@ -1093,8 +1093,9 @@ While you review a submitted version of a Protected output, a note appears if a 
 The project's manager can let an active colleague from any company open and add working files for this project. It gives no other access: the colleague does not see the team, tasks, budget or chat.
 
 1. Open the project, then the Documents tab.
-2. In Colleagues working on files, choose the person under Add a colleague and press Add.
-3. To stop them, press Stop beside their name. They can no longer open the files from their next click.
+2. In Colleagues working on files, type at least two letters of the colleague's name under Add a colleague and press Find. The list shows each match with their company.
+3. Press Add beside the right person.
+4. To stop them, press Stop beside their name. They can no longer open the files from their next click.
 
 ## Remove a project file and bring it back
 - id: projects-files-remove-restore

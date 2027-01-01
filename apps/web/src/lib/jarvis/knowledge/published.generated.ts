@@ -5136,7 +5136,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "The project's manager can let an active colleague from any company open and add working files for this project. It gives no other access: the colleague does not see the team, tasks, budget or chat.",
     "steps": [
       "Open the project, then the Documents tab.",
-      "In Colleagues working on files, choose the person under Add a colleague and press Add.",
+      "In Colleagues working on files, type at least two letters of the colleague's name under Add a colleague and press Find. The list shows each match with their company.",
+      "Press Add beside the right person.",
       "To stop them, press Stop beside their name. They can no longer open the files from their next click."
     ],
     "links": [

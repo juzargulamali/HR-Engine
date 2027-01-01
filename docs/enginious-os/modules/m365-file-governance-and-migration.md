@@ -23,7 +23,7 @@ Read with [`m365-owner-deployment-and-rollback.md`](./m365-owner-deployment-and-
 
 | Control | Who sees it | What it does | Source |
 |---|---|---|---|
-| **Colleagues working on files** panel (Add a colleague, Stop) | The project's manager (and founders) | Adds or stops an active employee of any company. Files only: no project role, members list, tasks, budget or chat. Not offered on a finished project | `file-governance.tsx`, `file-governance-client.tsx` (`AssigneeControls`), `setFileAssignee` |
+| **Colleagues working on files** panel (Find, Add, Stop) | The project's manager (and founders) | Finds an active employee of any company by name (two letters at least, at most 20 answers, name and company only, `proj_file_assignee_candidates`), then adds or stops them. Files only: no project role, members list, tasks, budget or chat. Not offered on a finished project | `file-governance.tsx`, `file-governance-client.tsx` (`AssigneeControls`), `findFileColleagues`, `setFileAssignee` |
 | **Removed files** panel (Restore) | The manager | Lists files removed by a manager (older removals are not offered); Restore reads the Microsoft item first and refuses with the cause | `RestoreFileButton`, `restoreProjectFile`, `listRemovedFiles` |
 | **Remove** on a file row | The manager only (members no longer see it) | Reads what the removal affects first: a file in use is refused with the reason; otherwise Confirm remove. Removal ends any outside share and any technician selection of that file; a restore never revives them | `RemoveFileButton`, `getRemovalImpact`, `removeProjectFile` |
 | Add a file or link | Members, assignees (Microsoft files only), managers | Unchanged except a finished project takes no new file (database) | `file-forms.tsx` |
@@ -31,6 +31,7 @@ Read with [`m365-owner-deployment-and-rollback.md`](./m365-owner-deployment-and-
 A failed read of any panel says it could not load; it never shows "no files" or "no one". Not built as a screen in this release (database and server action only): choosing files for a site technician (`selectSiteFiles`), the technician's own list (`proj_my_site_files`), the share form (`shareProjectFile` returns the honest stop), and the retention report (owner tooling). These are named gaps, not features.
 
 ## 3. Rules the database enforces (row 132 and 133)
+* `proj_file_assignee_candidates`: manager only; reads `employees` to say who is employed and where, returns name and company only. **Owner decision to confirm:** this lets a manager search the names of active colleagues of every company (D4 needs it; it is the only way to pick a person from another company).
 * `proj_file_person_eligible`: an active profile and an active, not-deleted employee. Used by assignees, site selections and delegates. Internal: no signed-in role can call it.
 * Assignee access ends at the next request when the manager stops them, the person's profile is deactivated, the employment is not active, or the project is finished (for writes). No grace period, no job.
 * Site selection: manager only, at most 20 ordinary Microsoft files of that project, expiry at most 30 days, team members and protected or evidence files refused. `proj_site_file_grant_live` is evaluated on every open: selection withdrawn, expiry, the assignment's end (no grace), the assignment cancelled, the project completed or cancelled, the person no longer an active employee, or the file removed all close it.
@@ -62,7 +63,7 @@ Not run: hosted database (owner), live Graph, tenant acceptance, Preview, Produc
 
 | Id | Action (code) | Who may (decided where) | Starting state | What it changes | Stop and ask / retry |
 |---|---|---|---|---|---|
-| MG-01 | `setFileAssignee` -> `proj_file_assignee_set` | The project's manager, open project (database) | Person is an active employee (`proj_file_person_eligible`) | Adds or ends a file assignee; history event | Not eligible or finished project: plain refusal, nothing changed; repeat is `unchanged` |
+| MG-01 | `findFileColleagues` -> `proj_file_assignee_candidates`, then `setFileAssignee` -> `proj_file_assignee_set` | The project's manager, open project (database) | Person is an active employee (`proj_file_person_eligible`) | Adds or ends a file assignee; history event | Not eligible or finished project: plain refusal, nothing changed; repeat is `unchanged` |
 | MG-02 | `selectSiteFiles` -> `proj_site_file_select` | The project's manager (database) | A site crew row of an open project | Sets the files (at most 20) a site-only technician sees, expiry at most 30 days; an empty list withdraws | Team member, protected or evidence file refused; no screen yet |
 | MG-03 | `openSiteFile` -> `proj_site_file_open` then the bound open | The technician, only while the selection is live (database, at the moment) | Selection live, assignment not ended, not expired | Nothing is written; a temporary read-only address is returned | Any refusal is plain; provider failure is `retry`; no screen yet |
 | MG-04 | `getRemovalImpact` -> `proj_files_removal_impact` | The manager (database) | Files of the project | Read only | Failed read says so |
