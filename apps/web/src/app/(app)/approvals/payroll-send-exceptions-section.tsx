@@ -39,7 +39,7 @@ export function PayrollSendExceptions({ load }: { load: PayrollSendExceptionsLoa
         <p className="text-sm text-muted-foreground">Requests to send an approved payroll run that still has a leave pay difference. Open the run to read and decide. Either the CEO or the CTO is enough.</p>
         <ul className="space-y-2">
           {load.rows.map((r) => (
-            <li key={r.exceptionId} className="flex flex-wrap items-baseline justify-between gap-2 rounded-md border p-3 text-sm" data-testid={`send-exception-${r.exceptionId}`}>
+            <li key={r.exceptionId} data-actionable={(r.canDecide && r.status === "requested") || undefined} className="flex flex-wrap items-baseline justify-between gap-2 rounded-md border p-3 text-sm" data-testid={`send-exception-${r.exceptionId}`}>
               <span>
                 <strong>{r.companyName}</strong> · payroll month {r.period} · {r.canDecide && r.status === "requested" ? "waiting on you" : STATUS_WORDS[r.status] ?? r.status}
                 {r.requestedBy ? <span className="text-muted-foreground"> · requested by {r.requestedBy}</span> : null}

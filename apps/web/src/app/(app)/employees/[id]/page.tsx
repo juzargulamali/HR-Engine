@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { dateText } from "@/lib/projects/format";
+import { momentDateText } from "@/lib/format/business-date";
 import { BackLink } from "@/components/workspace/list-memory";
 import { loadHrQueue } from "@/lib/hr/queue-data";
 import { EmploymentStatusBadge } from "@/components/hr/status";
@@ -192,7 +194,7 @@ export default async function EmployeeDetailPage({
     <div className="space-y-6">
       {employee.deleted_at ? (
         <Alert variant="destructive">
-          This employee was removed on {new Date(employee.deleted_at).toLocaleDateString()}.
+          This employee was removed on {momentDateText(employee.deleted_at, resolveCountryTimeZone(employee.country_code))}.
           {canDelete ? " You can restore them below." : ""}
         </Alert>
       ) : null}
@@ -205,16 +207,17 @@ export default async function EmployeeDetailPage({
         </Alert>
       ) : null}
 
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">
+      <div className="os-surface os-identity flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 sm:px-6 sm:py-5">
+        <span className="os-identity-mark" aria-hidden>{`${employee.first_name.charAt(0)}${employee.last_name.charAt(0)}`.toUpperCase()}</span>
+        <div className="min-w-0 flex-1 basis-56">
+          <h1 className="break-words text-2xl font-semibold sm:text-3xl">
             {employee.first_name} {employee.last_name}
           </h1>
           <p className="text-muted-foreground" data-testid="profile-subtitle">
             {employee.job_title ?? "No job title set"} · {companyName}
           </p>
           <p className="text-sm text-muted-foreground" data-testid="profile-context">
-            {[department?.name ? `Department: ${department.name}` : null, `Status: ${employee.employment_status.replace(/_/g, " ")}`, `Hired ${employee.hire_date}`].filter(Boolean).join(" · ")}
+            {[department?.name ? `Department: ${department.name}` : null, `Hired ${dateText(employee.hire_date)}`].filter(Boolean).join(" · ")}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -243,6 +246,7 @@ export default async function EmployeeDetailPage({
           isSelf={isSelf}
           viewer={viewer}
           focusStep={focus.step}
+          justCreated={Boolean(justCreated)}
           queue={queueData?.items ?? null}
           queueFailed={queueData?.failed ?? []}
         />
@@ -257,7 +261,7 @@ export default async function EmployeeDetailPage({
           <Link className="min-h-11 text-accent underline underline-offset-2" href={`/reports?report=directory&employee=${employee.id}&company=${employee.company_id}&preset=year`}>All reports</Link>
         </p>
       ) : null}
-      {activeTab === "overview" ? <InternshipSection employeeId={employee.id} isIntern={employee.employment_type === "intern"} /> : null}
+      {activeTab === "overview" ? <InternshipSection employeeId={employee.id} isIntern={employee.employment_type === "intern"} countryCode={employee.country_code} /> : null}
 
       {/* The end of employment (End employment, a scheduled exit, correction, rehire, leaver steps): HR Admin, CEO and CTO of this company only, never on a person's own profile. */}
       {activeTab === "overview" && exitView.canSee ? (

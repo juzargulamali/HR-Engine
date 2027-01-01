@@ -5,6 +5,7 @@ import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 // Country CEO / CTO appointments by a verified global founder (Round 2). The signed-in client is used throughout: the database decides who may (row 98).
 const schema = z.object({ userId: z.string().uuid(), role: z.enum(["ceo", "cto"]), companyId: z.string().uuid() });
@@ -20,7 +21,7 @@ export async function appointExecutive(_prev: ActionState, formData: FormData): 
   if (error) {
     if (error.code === "23505") return { error: "This person already holds that post for that company. Nothing was added." };
     if (/row-level security/i.test(error.message)) return { error: "Only the CEO or CTO can appoint a country CEO or CTO, one company at a time. Nothing was appointed." };
-    return { error: error.message };
+    return { error: plainMessage(error.message) };
   }
   revalidatePath("/people-access/appointments");
   return { error: null };

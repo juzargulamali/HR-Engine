@@ -182,7 +182,7 @@ describe("addDocument", () => {
     arrives("employee-documents", `${C}/${E}/certificate/${S}-scan.pdf`, pdfBytes());
     world.insertError = { message: "row-level security" };
     const r = await addDocument(idle, fd({ employeeId: E, typeKey: "employee:certificate", ...declared(), submissionId: S }));
-    expect(r.error).toBe("row-level security");
+    expect(r.error).toBe("You don’t have permission to do that.");
     expect(world.storageLog).toContain(`remove:employee-documents/${C}/${E}/certificate/${S}-scan.pdf`);
     expect(world.objects.size).toBe(0);
   });

@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { callOnce, COULD_NOT_CONFIRM, databaseAnswered, freshStatus } from "./uncertain-outcome";
 import { resolveInitialApprover } from "./approvals";
+import { plainMessage } from "@/lib/messages/plain";
 
 async function currentEmployee(supabase: Awaited<ReturnType<typeof createClient>>) {
   const {
@@ -46,7 +47,7 @@ export async function createDraftTimesheet(_prevState: ActionState, formData: Fo
     return {
       error: error?.message.includes("duplicate key")
         ? "You already have a timesheet for that exact period."
-        : (error?.message ?? "Could not create the timesheet."),
+        : (plainMessage(error?.message, "Could not create the timesheet.")),
     };
   }
 
@@ -77,7 +78,7 @@ export async function addTimesheetEntry(_prevState: ActionState, formData: FormD
     hours: d.hours,
     is_billable: d.isBillable !== "false",
   });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath(`/timesheets/${d.timesheetId}`);
   return { error: null };
@@ -87,11 +88,11 @@ export async function deleteTimesheetEntry(entryId: string, timesheetId: string)
   const supabase = await createClient();
   const { error } = await supabase.from("timesheet_entries").delete().eq("id", entryId);
   revalidatePath(`/timesheets/${timesheetId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const TIMESHEET_REFUSALS = /^(Add at least one entry before submitting\.|Timesheet not found|This timesheet |This account is not active|No approver could be resolved|No approval workflow|This workflow has no first step|The resolved approver)/;
-const timesheetRefusal = (message: string | undefined, fallback: string) => (message && TIMESHEET_REFUSALS.test(message) ? message : fallback);
+const timesheetRefusal = (message: string | undefined, fallback: string) => (message && TIMESHEET_REFUSALS.test(message) ? plainMessage(message, fallback) : fallback);
 
 /**
  * One database call (submit_timesheet): the status move, the "at least one entry" rule and the routing succeed or fail together. A refusal or
@@ -116,7 +117,7 @@ export async function submitTimesheet(timesheetId: string): Promise<{ error: str
   revalidatePath(`/timesheets/${timesheetId}`);
   revalidatePath("/approvals");
   if (data === "submitted" || data === "already_submitted") return { error: null };
-  if (error && (TIMESHEET_REFUSALS.test(error.message ?? "") || databaseAnswered(error))) return { error: timesheetRefusal(error.message, "The timesheet was not submitted. It is still a draft: check it and try again.") };
+  if (error && (TIMESHEET_REFUSALS.test((error?.message ?? "")) || databaseAnswered(error))) return { error: timesheetRefusal(error.message, "The timesheet was not submitted. It is still a draft: check it and try again.") };
   // No answer (lost connection or lost reply): it may have been submitted. Read it once; never say "still a draft" on a guess.
   const now = await freshStatus(supabase, "timesheets", timesheetId);
   if (now === "submitted" || now === "pending_approval") return { error: null };
@@ -131,7 +132,7 @@ export async function cancelTimesheet(timesheetId: string): Promise<{ error: str
   revalidatePath(`/timesheets/${timesheetId}`);
   revalidatePath("/approvals");
   if (data === "cancelled" || data === "already_cancelled") return { error: null };
-  if (error && (TIMESHEET_REFUSALS.test(error.message ?? "") || databaseAnswered(error))) return { error: timesheetRefusal(error.message, "The timesheet was not cancelled. Reload the page and check its status.") };
+  if (error && (TIMESHEET_REFUSALS.test((error?.message ?? "")) || databaseAnswered(error))) return { error: timesheetRefusal(error.message, "The timesheet was not cancelled. Reload the page and check its status.") };
   if ((await freshStatus(supabase, "timesheets", timesheetId)) === "cancelled") return { error: null };
   return { error: COULD_NOT_CONFIRM };
 }

@@ -12,11 +12,27 @@ Approved, staff-facing guidance. JARVIS answers "how do I" questions from the to
 
 My Day is the home page. It shows what needs you today, according to what you have access to. Needs me is one list of what waits for you. A Project Manager sees Review equipment booking there, one line per project. An Operations Manager also sees an Operations card with the number of situations waiting for a decision, the next three installations and the most urgent issue, and a line in Needs me when Sales answers their question. If a part cannot be loaded, the page says so and never shows zero.
 
-1. Open the home page of Enginious OS (My Day).
-2. Read Needs me first. Each line opens the screen where you act.
+1. Open the home page of Enginious OS (My Day). The card under your greeting is the one thing to do first; press it to open it.
+2. The buttons under it open Approvals, Submit expense and Request leave. Then read Needs me: each line opens the screen where you act.
 3. Operations Managers: on the Operations card, press the number under Waiting for a decision to open that list in Operations.
 4. Press an installation or the most urgent issue to open that project or record.
 5. The Task & milestone health card counts your live projects as Blocked, At risk or On track from their tasks and milestones only. Press the i beside its title for the rule.
+
+## Change how Enginious OS looks
+- id: appearance
+- area: general
+- status: published
+- keywords: theme; dark mode; light mode; crystal; obsidian; appearance; wallpaper; background; photo; blur; tint; compact; spacing; solid background; display
+- links: My Day -> /
+- screens: /
+
+
+Open Display to choose Crystal or Obsidian. On wider screens, you can also switch at the top. Crystal is the light look and Obsidian the dark one. Display (the sliders button) also sets the background to Glass, Wallpaper or Solid and, on a computer, the spacing. A wallpaper photo of your own stays in that one browser tab: it is not uploaded, other tabs and devices do not show it, and it is gone when you reload the page, close the tab or sign out.
+
+1. Press the Display button (the sliders button), or Wallpaper on My Day.
+2. Choose Crystal or Obsidian.
+3. To use your own photo, press Choose wallpaper and pick a JPG, PNG or WebP image under 32 MB. Blur and Theme tint keep the page readable.
+4. Press Remove to take the photo away, or Reset display to go back to the standard look.
 
 ## Install Enginious OS as an app (optional)
 - id: install-app
@@ -31,7 +47,7 @@ Installing is optional: Enginious OS works in your browser exactly as before. In
 2. Read the steps for your device in the sheet, or open Show other devices. If your browser offers it, press Install now.
 3. No button? Edge or Chrome on Windows: Install in the address bar or browser menu. Safari on a Mac: File, then Add to Dock. iPhone or iPad: in Safari, Share, then Add to Home Screen. Chrome on Android: menu, then Install app.
 4. Open Enginious OS from the new icon. Inside the installed app the Install entry is hidden.
-5. If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, saving stays off until the page has been re-read from the server; then look at the page before you try again. When "Refresh when you are ready" appears, a new version is waiting: nothing reloads by itself. Each time you come back to the app it briefly shows "Checking your session" and re-reads the page before showing it again; anything you were typing is kept.
+5. If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, the app first checks what was saved; wait for that, then look at the page before you try again. When "Refresh when you are ready" appears, a new version is waiting: nothing reloads by itself. Each time you come back to the app it briefly shows "Checking your session" and reloads the page's information before showing it again; anything you were typing is kept.
 
 ## Decisions waiting for you
 - id: approvals
@@ -41,7 +57,7 @@ Installing is optional: Enginious OS works in your browser exactly as before. In
 - links: Approvals -> /approvals
 - screens: /approvals
 
-Decisions that are waiting for you are listed on the Approvals page. The page is empty when nothing is waiting.
+Decisions that are waiting for you are listed on the Approvals page under For me. My requests shows what you sent that is still waiting, with who has it. Reviewed shows decisions you made on this page's lists; payroll and expense decisions are kept on the record itself. Review next jumps to the first waiting decision.
 
 1. Open Approvals from the menu or from My Day.
 2. If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.

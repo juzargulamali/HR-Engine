@@ -1,5 +1,7 @@
 "use server";
 
+import { momentDateText } from "@/lib/format/business-date";
+import { resolveCountryTimeZone } from "@enginious-hr/domain";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -8,6 +10,7 @@ import type { ActionState } from "./companies";
 import { callOnce, COULD_NOT_CONFIRM, databaseAnswered, freshStatus } from "./uncertain-outcome";
 import { CARRIED_LINE_LOCKED, isCarriedCorrectionLine } from "@/lib/payroll/carried-correction";
 import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, ENCASHMENT_QUANTITY_FIXED, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAutoEncashmentLine } from "./payroll-encashment-hold";
+import { plainMessage } from "@/lib/messages/plain";
 
 const createRunSchema = z.object({
   companyId: z.string().uuid(),
@@ -32,11 +35,11 @@ export async function createPayrollRun(_prevState: ActionState, formData: FormDa
     .select("id")
     .single();
   // Payroll roles (row 96 B10): an HR Admin of the company starts the run. The row policy refuses anyone else; say so in plain words.
-  if (error && (error.code === "42501" || /row-level security/i.test(error.message ?? ""))) return { error: "A payroll run is started by an HR Admin of this company. Nothing was created." };
-  if (error || !data) return { error: error?.message ?? "Could not create the export run." };
+  if (error && (error.code === "42501" || /row-level security/i.test((error?.message ?? "")))) return { error: "A payroll run is started by an HR Admin of this company. Nothing was created." };
+  if (error || !data) return { error: plainMessage(error?.message, "Could not create the export run.") };
 
   const { error: linesError } = await supabase.rpc("generate_payroll_export_lines", { p_run_id: data.id });
-  if (linesError) return { error: `Run created, but generating lines failed: ${linesError.message}` };
+  if (linesError) return { error: "The run was created, but its lines weren’t generated. Open the run and use Re-check for new lines." };
 
   revalidatePath("/payroll");
   redirect(`/payroll/${data.id}`);
@@ -46,7 +49,7 @@ export async function regenerateLines(runId: string): Promise<{ error: string | 
   const supabase = await createClient();
   const { error } = await supabase.rpc("generate_payroll_export_lines", { p_run_id: runId });
   revalidatePath(`/payroll/${runId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 /**
@@ -66,7 +69,7 @@ export async function replaceRejectedRun(runId: string): Promise<{ error: string
   const { data, error } = await supabase.rpc("payroll_replace_rejected_run", { p_run_id: runId });
   const answer = data && typeof data === "object" && !Array.isArray(data) ? (data as { run_id?: unknown; created?: unknown }) : null;
   if (error || !answer || typeof answer.run_id !== "string" || typeof answer.created !== "boolean") {
-    return { error: error && /^(Payroll run not found|Only a rejected payroll run|Only an HR Admin|A replacement run|Another payroll run|This rejected payroll run|Sign in)/.test(error.message) ? error.message : "The replacement run could not be prepared. Nothing was changed. Try again." };
+    return { error: error && /^(Payroll run not found|Only a rejected payroll run|Only an HR Admin|A replacement run|Another payroll run|This rejected payroll run|Sign in)/.test(error.message) ? plainMessage(error.message) : "The replacement run could not be prepared. Nothing was changed. Try again." };
   }
   if (answer.created) {
     // A failure here is not reported as an error: the draft exists and opens unchecked, with Re-check on the page.
@@ -190,12 +193,15 @@ export async function decidePayrollRun(input: { runId: string; stage: "finance" 
 
 export async function markPayrollSent(runId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { data: run, error: readError } = await supabase.from("payroll_export_runs").select("status, sent_at").eq("id", runId).maybeSingle();
-  if (readError) return { error: `Could not load this payroll run: ${readError.message}` };
+  const { data: run, error: readError } = await supabase.from("payroll_export_runs").select("status, sent_at, company_id").eq("id", runId).maybeSingle();
+  if (readError) return { error: "This payroll run couldn’t be loaded. Nothing was changed. Reload and try again." };
   if (!run) return { error: "Could not find this payroll run." };
   // Only a CEO-approved run can have gone to the provider; the first sent date is never overwritten.
   if (run.status !== "approved") return { error: "Only an approved run can be marked as sent." };
-  if (run.sent_at) return { error: `This run was already marked as sent on ${String(run.sent_at).slice(0, 10)}; that date is kept.` };
+  if (run.sent_at) {
+    const { data: company } = await supabase.from("companies").select("country_code").eq("id", run.company_id).maybeSingle();
+    return { error: `This run was already marked as sent on ${momentDateText(String(run.sent_at), resolveCountryTimeZone(company?.country_code))}; that date is kept.` };
+  }
 
   // An approved run that still holds leave-encashment days (approved before the hold, or by a trusted path) cannot be marked sent.
   const hold = await checkEncashmentHold(supabase, runId);
@@ -271,7 +277,7 @@ export async function addManualPayrollLine(_prevState: ActionState, formData: Fo
     source_reference_id: null,
     created_by: user.id,
   });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath(`/payroll/${d.runId}`);
   return { error: null };
@@ -298,7 +304,7 @@ export async function updatePayrollLineAmount(lineId: string, runId: string, new
     .select("component_code, source_reference_type")
     .eq("id", lineId)
     .single();
-  if (fetchError || !line) return { error: fetchError?.message ?? "Line not found." };
+  if (fetchError || !line) return { error: plainMessage(fetchError?.message, "Line not found.") };
   // The stored quantity of an automatic leave-encashment line is days from the leave entry; it is not edited here (the database refuses it too).
   if (isAutoEncashmentLine(line)) return { error: ENCASHMENT_QUANTITY_FIXED };
   // A carried leave pay correction is never edited here, by anybody (the database refuses it too): it is withdrawn at its source.
@@ -308,7 +314,7 @@ export async function updatePayrollLineAmount(lineId: string, runId: string, new
     .from("payroll_export_lines")
     .update({ amount: signedAmount(line.component_code, newAmount), is_manual: true })
     .eq("id", lineId);
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath(`/payroll/${runId}`);
   return { error: null };
@@ -323,7 +329,7 @@ export async function deletePayrollLine(lineId: string, runId: string): Promise<
   if (line && isAutoEncashmentLine(line)) return { error: ENCASHMENT_LINE_KEPT };
   if (line && isCarriedCorrectionLine(line)) return { error: CARRIED_LINE_LOCKED };
   const { error } = await supabase.from("payroll_export_lines").delete().eq("id", lineId);
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
   revalidatePath(`/payroll/${runId}`);
   return { error: null };
 }

@@ -7,6 +7,7 @@ import { addDaysToDate, segmentLocalDates, uncoveredDates } from "@/lib/attendan
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { effectiveEnd, leaveCovers } from "@/lib/leave/effective";
+import { plainMessage } from "@/lib/messages/plain";
 
 export interface RecoveryActionResult {
   error: string | null;
@@ -68,7 +69,7 @@ export async function correctAttendanceSession(input: z.input<typeof correctSche
     p_reason: d.reason,
   });
   revalidateRecoveryPages();
-  return { error: error?.message ?? null, held: data === "held" };
+  return { error: error ? plainMessage(error.message) : null, held: data === "held" };
 }
 
 const addMissingSchema = z.object({
@@ -104,7 +105,7 @@ export async function addMissingAttendance(input: z.input<typeof addMissingSchem
     p_reason: d.reason,
   });
   revalidateRecoveryPages();
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const verifySchema = z.object({ windowId: z.string().uuid(), note: z.string().trim().min(1, "Describe what you checked.") });
@@ -116,7 +117,7 @@ export async function verifyRecoveryWindow(input: z.input<typeof verifySchema>):
   const supabase = await createClient();
   const { error } = await supabase.rpc("hr_verify_recovery_window", { p_window_id: parsed.data.windowId, p_note: parsed.data.note });
   revalidateRecoveryPages();
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const reductionSchema = z.object({ requestId: z.string().uuid(), note: z.string().trim().min(1, "A note is required.") });
@@ -128,7 +129,7 @@ export async function acknowledgeRecoveryReduction(input: z.input<typeof reducti
   const supabase = await createClient();
   const { error } = await supabase.rpc("hr_acknowledge_recovery_reduction", { p_request_id: parsed.data.requestId, p_note: parsed.data.note });
   revalidateRecoveryPages();
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const alertSchema = z.object({ alertId: z.string().uuid(), note: z.string().trim().optional() });
@@ -139,7 +140,7 @@ export async function acknowledgeRecoveryAlert(input: z.input<typeof alertSchema
   const supabase = await createClient();
   const { error } = await supabase.rpc("acknowledge_recovery_alert", { p_alert_id: parsed.data.alertId, p_note: parsed.data.note || null });
   revalidateRecoveryPages();
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 export interface RecoveryWindowsDraftResult {
@@ -156,7 +157,7 @@ export async function createRecoveryWindowsPolicyDrafts(): Promise<RecoveryWindo
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("seed_recovery_windows_policy_drafts");
   revalidatePath("/policies");
-  if (error) return { error: error.message, results: [] };
+  if (error) return { error: plainMessage(error.message), results: [] };
   return { error: null, results: (data ?? []).map((r) => ({ countryCode: r.country_code, versionNo: r.version_no, action: r.action })) };
 }
 
@@ -185,7 +186,7 @@ export async function activateRecoveryWindowsPolicy(input: z.input<typeof activa
   revalidatePath("/policies");
   revalidatePath(`/policies/${parsed.data.policyVersionId}`);
   revalidatePath("/alerts");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const deactivateSchema = z.object({
@@ -205,7 +206,7 @@ export async function deactivateRecoveryWindowsPolicy(input: z.input<typeof deac
   revalidatePath("/policies");
   revalidatePath(`/policies/${parsed.data.policyVersionId}`);
   revalidatePath("/alerts");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const plannedDateSchema = z.object({
@@ -228,7 +229,7 @@ export async function setRecoveryWindowsDraftDate(input: z.input<typeof plannedD
     .eq("id", parsed.data.policyVersionId)
     .eq("status", "draft");
   revalidatePath(`/policies/${parsed.data.policyVersionId}`);
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const closeSchema = z.object({
@@ -261,7 +262,7 @@ export async function closeMissingClockOut(input: z.input<typeof closeSchema>): 
     p_reason: d.reason,
   });
   revalidateRecoveryPages();
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const gapSchema = z.object({ employeeId: z.string().uuid(), finishLocalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });

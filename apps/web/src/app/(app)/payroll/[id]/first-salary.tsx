@@ -1,4 +1,6 @@
+import { Money, TypedText } from "@/components/payroll/figures";
 import { createClient } from "@/lib/supabase/server";
+import { momentDateText } from "@/lib/format/business-date";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadError } from "@/components/workspace/states";
 import { FirstSalaryForm, PaidBeforeForm, SplitForm } from "./first-salary-form";
@@ -24,7 +26,7 @@ const partWords = (part: string | undefined, split: SalarySplit | null | undefin
     : part === "current" ? `Part for the ${laterWords(split)}` : null;
 
 /** Round A decision 6: the first salary someone is paid (here, for this employment) is compared with the approved employment terms inside the payroll review. */
-export async function FirstSalarySection({ runId }: { runId: string }) {
+export async function FirstSalarySection({ runId, timeZone = "Asia/Dubai" }: { runId: string; timeZone?: string }) {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("payroll_first_salary_list", { p_run_id: runId });
   if (error && (error.code === "42883" || error.code === "PGRST202" || error.code === "42501")) return null;
@@ -45,7 +47,7 @@ export async function FirstSalarySection({ runId }: { runId: string }) {
             <p className="font-medium">{r.employee_name}{partWords(r.terms?.part, r.split) ? `: ${partWords(r.terms?.part, r.split)}` : ""}</p>
             {/* the split is shown once, above the first of the person's rows */}
             {r.split && rows.findIndex((x) => x.employee_id === r.employee_id) === i ? <Split runId={runId} employeeId={r.employee_id} split={r.split} sent={Boolean(r.run_sent)} /> : null}
-            {r.terms && r.terms.part !== "unsplit" ? <Check runId={runId} row={r as CheckableSalary} /> : null}
+            {r.terms && r.terms.part !== "unsplit" ? <Check runId={runId} row={r as CheckableSalary} timeZone={timeZone} /> : null}
           </div>
         ))}
       </CardContent>
@@ -54,12 +56,12 @@ export async function FirstSalarySection({ runId }: { runId: string }) {
 }
 
 function Split({ runId, employeeId, split, sent }: { runId: string; employeeId: string; split: SalarySplit; sent: boolean }) {
-  const money = (n: number | null) => `${split.currency} ${n ?? 0}`;
+  const money = (n: number | null) => <Money>{`${split.currency} ${n ?? 0}`}</Money>;
   return (
     <div className="space-y-2" data-testid="salary-split">
-      <p>{(split.employments ?? 2) > 2 ? "More than two employments" : "Two employments"} in this month: one from {split.earlier_from} to {split.earlier_to}, the next from {split.new_from}{split.new_is_current === false ? ` to ${split.new_to}` : ""}. On this run: salary {money(split.basic_total)}{Number(split.allowance_total) > 0 ? `, allowances ${money(split.allowance_total)}` : ""}.</p>
+      <p>{(split.employments ?? 2) > 2 ? "More than two employments" : "Two employments"} in this month: one from {split.earlier_from} to {split.earlier_to}, the next from {split.new_from}{split.new_is_current === false ? ` to ${split.new_to}` : ""}. On this run: salary {money(split.basic_total)}{Number(split.allowance_total) > 0 ? <>, allowances {money(split.allowance_total)}</> : null}.</p>
       {split.recorded ? (
-        <p>Recorded by {split.recorded_by}: earlier employment {money(split.earlier_basic)}, {laterWords(split)} {money(Number(split.basic_total) - Number(split.earlier_basic))}{Number(split.allowance_total) > 0 ? ` (allowances: earlier ${money(split.earlier_allowance)}, later ${money(Number(split.allowance_total) - Number(split.earlier_allowance))})` : ""}. {split.note}</p>
+        <p>Recorded by {split.recorded_by}: earlier employment {money(split.earlier_basic)}, {laterWords(split)} {money(Number(split.basic_total) - Number(split.earlier_basic))}{Number(split.allowance_total) > 0 ? <> (allowances: earlier {money(split.earlier_allowance)}, later {money(Number(split.allowance_total) - Number(split.earlier_allowance))})</> : null}. <TypedText>{split.note}</TypedText></p>
       ) : (
         <p role="status">{split.outdated ? "The amounts or dates changed after the split was recorded, so record it again." : "Finance has to record how much of this belongs to each employment before anything is checked."}</p>
       )}
@@ -74,23 +76,23 @@ function Split({ runId, employeeId, split, sent }: { runId: string; employeeId: 
   );
 }
 
-function Check({ runId, row: r }: { runId: string; row: CheckableSalary }) {
+function Check({ runId, row: r, timeZone }: { runId: string; row: CheckableSalary; timeZone: string }) {
   return (
     <>
             <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted-foreground">Monthly salary on record</dt>
-              <dd>{r.terms.currency} {r.terms.base_salary}, from {r.terms.effective_from}</dd>
+              <dd><Money>{`${r.terms.currency} ${r.terms.base_salary}`}</Money>, from {r.terms.effective_from}</dd>
               <dt className="text-muted-foreground">Allowances on record</dt>
-              <dd>{Object.entries(r.terms.allowances).map(([k, v]) => `${k} ${r.terms.currency} ${v}`).join(", ") || "None"}</dd>
+              <dd><Money>{Object.entries(r.terms.allowances).map(([k, v]) => `${k} ${r.terms.currency} ${v}`).join(", ") || "None"}</Money></dd>
               <dt className="text-muted-foreground">On this run</dt>
-              <dd>Salary {r.terms.currency} {r.terms.basic_line}; allowances {r.terms.currency} {r.terms.allowance_line}</dd>
+              <dd><Money>{`Salary ${r.terms.currency} ${r.terms.basic_line}; allowances ${r.terms.currency} ${r.terms.allowance_line}`}</Money></dd>
               <dt className="text-muted-foreground">Contract</dt>
               <dd>{r.terms.contract_version === null ? "No current contract on record" : `${(r.terms.contract_type ?? "").replace(/_/g, " ")}, version ${r.terms.contract_version}, from ${r.terms.contract_start}`}</dd>
               <dt className="text-muted-foreground">Pay record entered by</dt>
               <dd>{r.entered_by ?? "Not recorded"}</dd>
             </dl>
             {r.checked_by ? (
-              <p>Checked by {r.checked_by} on {new Date(r.checked_at!).toLocaleString()} against: {r.evidence_ref}{r.proration_reason ? `. Part month: ${r.proration_reason}` : ""}</p>
+              <p>Checked by {r.checked_by} on {momentDateText(r.checked_at, timeZone)} against: <TypedText>{r.evidence_ref}{r.proration_reason ? `. Part month: ${r.proration_reason}` : ""}</TypedText></p>
             ) : (
               <>
                 {r.stale ? <p role="status">The pay record or the amounts changed after the last check, so it has to be checked again.</p> : null}

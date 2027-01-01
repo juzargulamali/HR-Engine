@@ -1,3 +1,4 @@
+import { plainMessage } from "@/lib/messages/plain";
 /** Turns a database error into a plain sentence. Most Project Budget & Expenses functions already raise readable text; this covers the rest. */
 export function friendlyBudgetError(message: string, code?: string | null): string {
   if (/TimeoutError|AbortError|aborted due to timeout|signal timed out/i.test(message)) {
@@ -10,7 +11,7 @@ export function friendlyBudgetError(message: string, code?: string | null): stri
   if (/violates check constraint|violates foreign key|invalid input syntax/i.test(message)) return "One of the values is not allowed. Check the form and try again.";
   if (/duplicate key/i.test(message)) return "That already exists.";
   if (/could not find the (table|function)|schema cache|does not exist/i.test(message)) return "Project Budget & Expenses is not installed in this environment yet.";
-  return message;
+  return plainMessage(message);
 }
 
 /** True when the module's tables or functions do not exist yet (the migrations have not been applied to this database). */

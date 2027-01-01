@@ -1,3 +1,5 @@
+import { FilterForm, FilterLink, FilterResults, FilterScope } from "@/components/workspace/filter-form";
+import { dateText } from "@/lib/projects/format";
 import { LoadError } from "@/components/workspace/states";
 import Link from "next/link";
 import { getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
@@ -13,7 +15,7 @@ import { CancelRequestButton } from "./cancel-request-button";
 import { AdvanceRecheckNote } from "./advance-recheck-note";
 import { parseLeaveRequestImpact, type AdvanceRecheck } from "@/lib/leave/requestPreview";
 import { LeaveChangeControls } from "./leave-change-controls";
-import { LifecycleForm } from "@/components/hr/lifecycle-form";
+import { EarlyReturn } from "./early-return";
 import { ReturnQueueCard, loadReturnQueue } from "./return-queue";
 import { LeaveChangeSummary } from "./leave-change-summary";
 import { parseLeaveChangeStates, type LeaveChangeState } from "@/lib/leave/change";
@@ -122,6 +124,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
       }),
     ),
   );
+  /** Requests whose advance recheck holds them: the note under each says what is needed and from whom. */
+  const heldIds = new Set([...recheckById].filter(([, c]) => c && !["covered", "ready", "hr_needed", "hr_declined"].includes(c.state)).map(([id]) => id));
   const queued = await loadQueuedRequestIds(supabase, "leave_request", (requests ?? []).filter((r) => r.status === "submitted" || r.status === "pending_approval").map((r) => r.id));
   // HR Batch 1 (Q28): the reason the approver gave for a rejection, shown to the person on the request itself. Read through the person's own session
   // (they may already read the approval steps of their own requests). A failed read says so; a rejection with no reason says that too.
@@ -233,7 +237,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
           <CardTitle>My requests</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form method="get" className="flex flex-wrap items-end gap-3">
+          <FilterScope>
+          <FilterForm values={{ status }} className="flex flex-wrap items-end gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="status">Status</Label>
               <Select id="status" name="status" defaultValue={status}>
@@ -249,11 +254,12 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
               Apply
             </button>
             {status ? (
-              <Link href="/leave" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+              <FilterLink href="/leave" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
                 Reset
-              </Link>
+              </FilterLink>
             ) : null}
-          </form>
+          </FilterForm>
+          <FilterResults of={status}>
           {requestsFailed ? <LoadError what="your leave requests" retryHref="/leave" note="This is a problem loading the information, not an empty history." /> : (
           <Table stack>
             <TableHeader>
@@ -271,11 +277,11 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   <TableCell>{leaveTypeLabel(r.leave_type_code)}</TableCell>
                   <TableCell>
                     <div className="min-w-0">
-                      {r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`}
+                      {r.start_date === r.end_date ? dateText(r.start_date) : `${dateText(r.start_date)} – ${dateText(r.end_date)}`}
                       {returned.get(r.id) ? (
-                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-returned-early">Returned early: leave counted up to {returned.get(r.id)}. The dates after it no longer count; the original booking is kept.</p>
+                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-returned-early">Returned early: leave counted up to {dateText(returned.get(r.id))}. The dates after it no longer count; the original booking is kept.</p>
                       ) : effectiveEnd(r) < r.end_date ? (
-                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-earlier-employment">From your earlier employment: dates after {r.employment_ended_on} no longer count.</p>
+                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-earlier-employment">From your earlier employment: dates after {dateText(r.employment_ended_on)} no longer count.</p>
                       ) : null}
                     </div>
                   </TableCell>
@@ -283,7 +289,9 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   <TableCell>
                     <div className="space-y-0.5">
                       <StatusBadge status={r.status} />
-                      <p className="text-sm text-muted-foreground">{statusNextAction(r.status, { queued: queued?.has(r.id) })}</p>
+                      {(r.status === "submitted" || r.status === "pending_approval") && (heldIds.has(r.id) || (waitingStates?.get(r.id) && leaveWaitingLines(waitingStates.get(r.id)!, "requester").length > 0))
+                        ? null /* the lines below say who or what it waits for; the badge already says it was sent */
+                        : <p className="text-sm text-muted-foreground">{statusNextAction(r.status, { queued: queued?.has(r.id) })}</p>}
                       {(r.status === "submitted" || r.status === "pending_approval") && r.created_at && sentLateLine(r.start_date, getBusinessDateString(resolveCountryTimeZone(me?.country_code), new Date(r.created_at))) ? (
                         <p className="text-sm text-muted-foreground" data-testid="leave-sent-late">{sentLateLine(r.start_date, getBusinessDateString(resolveCountryTimeZone(me?.country_code), new Date(r.created_at)))}</p>
                       ) : null}
@@ -291,7 +299,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                         waitingStates === null
                           ? <p className="text-sm text-destructive" data-testid="leave-waiting-failed">Could not load what this request is waiting for. Reload the page to try again.</p>
                           : waitingStates.get(r.id)
-                            ? leaveWaitingLines(waitingStates.get(r.id)!, "requester").map((l) => <p key={l.text} className={l.tone === "warning" ? "text-sm text-warning" : "text-sm"} data-testid="leave-waiting-line">{l.text}</p>)
+                            ? leaveWaitingLines(waitingStates.get(r.id)!, "requester", { timeZone: resolveCountryTimeZone(me?.country_code), held: heldIds.has(r.id) }).map((l) => <p key={l.text} className={l.tone === "warning" ? "text-sm text-warning" : "text-sm"} data-testid="leave-waiting-line">{l.text}</p>)
                             : null
                       ) : null}
                       {recheckById.has(r.id) ? <AdvanceRecheckNote requestId={r.id} recheck={recheckById.get(r.id)} /> : null}
@@ -313,16 +321,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   </TableCell>
                   <TableCell>
                     {r.status === "approved" && r.start_date <= today && effectiveEnd(r) >= r.start_date && !(rehiredAt && r.created_at && r.created_at <= rehiredAt) && changeStates !== undefined && !changeStates?.get(r.id)?.openChange ? (
-                      <details data-testid="report-early-return">
-                        <summary className="min-h-11 cursor-pointer text-accent">I came back early</summary>
-                        <div className="mt-2 max-w-xs">
-                          <LifecycleForm step="reportReturn" hidden={{ requestId: r.id }} submit="Report my return" fields={[
-                            { name: "firstDay", label: "First day actually back", type: "date", required: true, min: r.start_date, max: today },
-                            { name: "half", label: "Back for half of that day only", type: "checkbox" },
-                            { name: "note", label: "Note", type: "textarea", required: true },
-                          ]} />
-                        </div>
-                      </details>
+                      <EarlyReturn userId={session.userId} requestId={r.id} startDate={r.start_date} today={today} />
                     ) : null}
                     {r.status === "submitted" || r.status === "pending_approval" ? (
                       <CancelRequestButton requestId={r.id} />
@@ -357,6 +356,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
             </TableBody>
           </Table>
           )}
+          </FilterResults>
+          </FilterScope>
         </CardContent>
       </Card>
 

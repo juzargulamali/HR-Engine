@@ -7,7 +7,7 @@ import { failing, fakeSupabase, row, rows, type FakeResult } from "@/test/fake-s
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/leave", redirect: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/leave", useSearchParams: () => new URLSearchParams(), redirect: vi.fn() }));
 vi.mock("./cancel-request-button", () => ({ CancelRequestButton: () => null }));
 
 let tables: Record<string, FakeResult | (() => FakeResult)> = {};
@@ -68,7 +68,7 @@ describe("Leave page", () => {
     expect(html).toContain("Not confirmed with an approver yet.");
     expect(html).not.toContain("Submitted.");
     expect(html).not.toContain("Awaiting approval.");
-    expect(html).toContain("2026-12-01");
+    expect(html).toContain("1 Dec 2026");
     vi.restoreAllMocks();
     // The same evidence rule for a request whose status already says pending approval.
     tables = { ...tables, leave_requests: rows([{ id: "r1", leave_type_code: "annual", start_date: "2026-12-01", end_date: "2026-12-02", total_days: 2, status: "pending_approval", reason: null }]), approvals: rows([]) };

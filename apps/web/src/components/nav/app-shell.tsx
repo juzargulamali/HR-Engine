@@ -5,6 +5,7 @@ import { signOut } from "@/lib/actions/auth";
 import { Button } from "@/components/ui/button";
 import { DesktopSidebar } from "./sidebar-nav";
 import { ShellChrome } from "./shell-chrome";
+import { WallpaperLayer } from "@/components/display/wallpaper-layer";
 import { buildNavModules } from "./nav-groups";
 
 /**
@@ -57,6 +58,7 @@ export function AppShell({
 
   return (
     <div className="os-signature min-h-screen lg:flex">
+      <WallpaperLayer userId={session.userId} />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[70] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"

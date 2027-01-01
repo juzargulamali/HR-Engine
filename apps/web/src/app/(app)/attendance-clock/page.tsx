@@ -40,7 +40,7 @@ function formatDuration(startIso: string, endIso: string | null): string {
 // silently use the latter, which is wrong for a traveling employee or an HR
 // Admin viewing someone else's session in a different country.
 function formatDateTimeInZone(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-US", { timeZone, dateStyle: "short", timeStyle: "short" }).format(new Date(iso));
+  return new Intl.DateTimeFormat("en-GB", { timeZone, dateStyle: "medium", timeStyle: "short", hour12: true }).format(new Date(iso));
 }
 
 /**
@@ -168,6 +168,11 @@ export default async function AttendanceClockPage() {
   const gapProjects = await supabase.rpc("hr_attendance_gap_projects");
   const gapFormAvailable = !(gapProjects.error && (gapProjects.error.code === "PGRST202" || gapProjects.error.code === "42883"));
 
+  // An open shift that began on an earlier day, in the employee's own country: a fact to show, not a judgement (night work may cross midnight).
+  const today = getBusinessDateString(timeZone);
+  const openSince = openSession ? getBusinessDateString(timeZone, new Date(openSession.clock_in_at)) : today;
+  const dayBefore = new Date(new Date(`${today}T00:00:00Z`).getTime() - 86_400_000).toISOString().slice(0, 10);
+
   return (
     <div className="space-y-6">
       <div>
@@ -194,6 +199,11 @@ export default async function AttendanceClockPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {openSince < today ? (
+            <Alert variant="warning" className="mb-4" data-testid="shift-from-earlier-day">
+              Your shift from {openSince === dayBefore ? "yesterday" : "an earlier day"} is still open. Clock out when you finish, or ask for a correction below if the hours are wrong.
+            </Alert>
+          ) : null}
           {openSegment ? (
             <p className="mb-4 text-sm text-muted-foreground">
               Current: {WORK_MODE_LABELS[openSegment.work_mode] ?? openSegment.work_mode}
@@ -211,7 +221,11 @@ export default async function AttendanceClockPage() {
           <ClockControls
             isClockedIn={!!openSession}
             currentWorkMode={openSegment?.work_mode ?? null}
+            since={openSession?.clock_in_at ?? null}
+            sessionId={openSession?.id ?? null}
+            segment={openSegment ? { id: openSegment.id, workMode: openSegment.work_mode, projectName: openSegment.project_name, leadId: openSegment.project_lead_employee_id } : null}
             colleagues={colleagues}
+            timeZone={timeZone}
           />
         </CardContent>
       </Card>

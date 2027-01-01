@@ -4,6 +4,8 @@ import { LoadError } from "@/components/workspace/states";
 import { parseHrWaitingLeaveRequests, type HrWaitingLeaveRequest } from "@/lib/leave/waiting";
 import { DecideLeaveAdvance, DecideLeaveRecoveryException, NameLeaveReviewer } from "./leave-hr-controls";
 
+import { hrLeaveIsMine } from "./work";
+
 export type LeaveHrLoad = { state: "absent" } | { state: "failed" } | { state: "ok"; rows: HrWaitingLeaveRequest[] };
 
 /**
@@ -44,7 +46,7 @@ export function LeaveRequestsWaitingOnHr({ load }: { load: LeaveHrLoad }) {
         <p className="text-sm text-muted-foreground">You do not approve or reject these requests here. Each one needs something from HR before its reviewer can decide it.</p>
         <ul className="space-y-4">
           {load.rows.map((r) => (
-            <li key={r.requestId} id={`hr-leave-${r.requestId}`} className="scroll-mt-16 space-y-3 rounded-md border p-3">
+            <li key={r.requestId} id={`hr-leave-${r.requestId}`} data-actionable={hrLeaveIsMine(r) || undefined} className="scroll-mt-16 space-y-3 rounded-md border p-3">
               <p className="text-sm">
                 <strong>{r.employeeName}</strong>
                 <span className="text-muted-foreground"> · <span className="capitalize">{r.leaveTypeCode.replace(/_/g, " ")}</span> · {r.startDate === r.endDate ? r.startDate : `${r.startDate} to ${r.endDate}`} · {days(r.totalDays)}</span>

@@ -90,6 +90,7 @@ function ConfirmRow({ row }: { row: ManagerLeaveDayWorkRow }) {
     <form
       className="space-y-2 rounded-md border p-3"
       data-testid="work-on-leave-row"
+      data-actionable
       onSubmit={(e) => {
         e.preventDefault();
         submit();

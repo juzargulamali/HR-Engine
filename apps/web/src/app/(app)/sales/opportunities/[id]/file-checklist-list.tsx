@@ -15,7 +15,7 @@ import { CRM_FILE_ACCEPT, useCrmUpload } from "./use-crm-upload";
 import type { FileRequest, FileRequestState } from "@/lib/crm/file-requests-data";
 import type { FileHistoryEntry } from "@/lib/crm/file-request-history";
 import { formatDateTime } from "@/components/sales/format";
-import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
+import { getWriteState, lostSave, useLostSave, useWritesHeld, type LostSave } from "@/lib/pwa/write-tracker";
 
 const STATE_LABEL: Record<FileRequestState, string> = { awaiting_client: "Missing", received: "Received", needs_revision: "Needs a revision", not_needed: "Not needed" };
 const KINDS: [string, string][] = [["client_brief", "Client brief"], ["purchase_order", "Purchase order"], ["technical_drawing", "Technical drawing"], ["site_photos", "Site photos"], ["other", "Other"]];
@@ -31,12 +31,12 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, fil
   // A save whose reply was lost has an unknown result: the person stays here with what they typed, and nothing more is saved until the page has been re-read from the server.
   const held = useWritesHeld();
   const pending = pendingT || held;
-  const [interrupted, setInterrupted] = useState<string | null>(null);
-  const interruptedText = useInterruptedText(interrupted);
-  const unconfirmed = interrupted ? interruptedText ?? `The result could not be confirmed, so ${interrupted} may or may not have been recorded. Reload the page and check the list before trying again.` : null;
+  const [lost, setLost] = useState<LostSave | null>(null);
+  const unconfirmed = useLostSave(lost)?.text ?? null;
   const attempt = async (what: string, run: () => Promise<void>, onThrow?: () => void) => {
-    setError(null); setInterrupted(null);
-    try { await run(); } catch { onThrow?.(); setInterrupted(what); }
+    setError(null); setLost(null);
+    const before = getWriteState().holdId;
+    try { await run(); } catch { onThrow?.(); setLost(lostSave(what, before)); }
   };
   // One picker on the page: the row's "Attach file" and the "Add file" entry share a slot (file-picker-slot.ts). A file in flight is never closed or swapped.
   const [openRow, setOpenRow] = useState<string | null>(null);

@@ -71,7 +71,7 @@ describe("An approved claim's place on payroll (PEOPLE-14)", () => {
     expect(await render()).toContain("Included in the 11/2026 payroll run (draft, not sent yet)");
     rpcs = { claim_payroll_positions: pos({ payroll_position: "on_a_sent_run", period_month: 11, period_year: 2026, run_status: "approved", sent_at: "2026-12-01T08:00:00Z" }) };
     html = await render();
-    expect(html).toContain("marked as sent on 2026-12-01");
+    expect(html).toContain("marked as sent on 1 Dec 2026");
     expect(html).toContain("Sent is not proof of payment");
   });
 

@@ -470,7 +470,7 @@ export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>)
     if (review) return { error: review, stale: /not what was sent for review/i.test(review), result: null };
     const m = mapConfirmError(error);
     // The database's own refusal of a Recovery reduction names an approval that exists only for window credits: say what really exists for these credits.
-    if (/reduction approval|lower than the shared balance/i.test(error?.message ?? "") && d.recovery) {
+    if (/reduction approval|lower than the shared balance/i.test((error?.message ?? "")) && d.recovery) {
       return { error: reductionRefusal(prep.facts, Math.max(0, Math.round((prep.facts.recovery.spendable - d.recovery.figure) * 100) / 100)), stale: false, result: null };
     }
     return { error: m.message, stale: m.stale, result: null };

@@ -1,3 +1,4 @@
+import { plainMessage } from "@/lib/messages/plain";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { validateMicrosoftFileName } from "./fileTypes";
 import { assessProtectedPermissions } from "./protected";
@@ -48,7 +49,7 @@ const refused = (code: string, message: string): CloudSubmitView => view({ ok: f
 const retryV = (code: string, message: string): CloudSubmitView => view({ ok: false, state: "retry", code, message });
 const kindOf = (e: unknown) => (e instanceof CloudError ? e.kind : "unavailable");
 const cloudRetry = (e: unknown, what: string): CloudSubmitView => retryV("retry", `${what} (${kindOf(e)}). Nothing was lost; try again in a moment.`);
-const dbText = (m: string | undefined, fallback: string) => (m ?? "").replace(/^.*?:\s*/, "").trim() || fallback;
+const dbText = (m: string | undefined, fallback: string) => plainMessage((m ?? "").replace(/^.*?:\s*/, ""), fallback);
 type Reply = { data: any; error: { message: string } | null };
 const call = (r: Rpc, fn: string, args: Record<string, unknown>) => r.rpc(fn, args) as unknown as Promise<Reply>;
 

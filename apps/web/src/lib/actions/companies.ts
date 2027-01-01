@@ -8,6 +8,7 @@ import { z } from "zod";
 import { fileExtension, inspectCrmFileBytes } from "@enginious-hr/domain";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { plainMessage } from "@/lib/messages/plain";
 
 const createCompanySchema = z.object({
   legalName: z.string().min(1, "Legal name is required"),
@@ -56,7 +57,7 @@ export async function createCompany(_prevState: ActionState, formData: FormData)
   });
 
   if (error) {
-    return { error: error.message };
+    return { error: plainMessage(error.message) };
   }
 
   revalidatePath("/admin/companies");
@@ -72,7 +73,7 @@ export async function createCompany(_prevState: ActionState, formData: FormData)
  */
 /** An update that RLS filters out raises no error and changes no row: that is a refusal, not a success. */
 function changedResult(data: { id: string }[] | null, error: { message: string } | null): { error: string | null } {
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
   if (!data || data.length === 0) return { error: "Only a System Administrator can change company details." };
   return { error: null };
 }
@@ -122,7 +123,7 @@ export async function updateCompanyIssuerDetails(_prev: ActionState, formData: F
     .update({ legal_name: d.legalName, trn: d.trn || null, address: d.address || null, phone: d.phone || null, email: d.email || null, website: d.website || null })
     .eq("id", d.companyId)
     .select("id");
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
   if (!data || data.length === 0) return { error: "Only a System Administrator can change company details." };
   revalidatePath("/admin/companies");
   return { error: null };
@@ -155,7 +156,7 @@ export async function uploadCompanyLogo(_prev: ActionState, formData: FormData):
     const put = await msPutLogo(companyId.data, record, bytes, file.type);
     if (put.error) return { error: put.error };
     const { error: setError } = await supabase.rpc("crm_set_company_logo", { p_company: companyId.data, p_path: path });
-    if (setError) return { error: setError.message };
+    if (setError) return { error: plainMessage(setError.message) };
     revalidatePath("/admin/companies");
     return { error: null };
   }
@@ -165,7 +166,7 @@ export async function uploadCompanyLogo(_prev: ActionState, formData: FormData):
   const { error: upErr } = await storage.upload(path, bytes, { contentType: file.type, upsert: false });
   if (upErr) return { error: "The logo could not be stored. Try again." };
   const { error } = await supabase.rpc("crm_set_company_logo", { p_company: companyId.data, p_path: path });
-  if (error) { await storage.remove([path]); return { error: error.message }; }
+  if (error) { await storage.remove([path]); return { error: plainMessage(error.message) }; }
   revalidatePath("/admin/companies");
   return { error: null };
 }

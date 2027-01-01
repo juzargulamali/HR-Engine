@@ -10,6 +10,7 @@ import { addNumberedClaimLine } from "@enginious-hr/domain";
 import { DELETE_CLOSEOUT_FAILED, DELETE_LOOKUP_FAILED, DELETE_NOT_DONE, deleteRecordWithFile, discardHrUpload, evidenceOf, readBackHrUpload, removeHrFile, repeatIsThisFile, rowIdFor, signHrUpload } from "@/lib/hr-upload-server";
 import { companyOfPath, msLookup, msRemove } from "@/lib/m365/hr-private";
 import { refusalOf, sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
+import { plainMessage } from "@/lib/messages/plain";
 
 async function currentEmployee(supabase: Awaited<ReturnType<typeof createClient>>) {
   const {
@@ -155,7 +156,7 @@ export async function deleteClaimLine(lineId: string, claimId: string): Promise<
   const { data: line } = await supabase.from("reimbursement_claim_lines").select("receipt_file_path").eq("id", lineId).maybeSingle();
   const done = await deleteRecordWithFile("receipts", line?.receipt_file_path, () => supabase.storage.from("receipts"), async () => {
     const { data, error } = await supabase.from("reimbursement_claim_lines").delete().eq("id", lineId).select("id");
-    return { error: error?.message ?? null, deleted: (data?.length ?? 0) > 0 };
+    return { error: error ? plainMessage(error.message) : null, deleted: (data?.length ?? 0) > 0 };
   });
   revalidatePath(`/reimbursements/${claimId}`);
   return done;
@@ -163,7 +164,7 @@ export async function deleteClaimLine(lineId: string, claimId: string): Promise<
 
 /** The database's own refusals are written for the person; an unexpected failure gets one plain sentence instead of a raw error. */
 const CLAIM_REFUSALS = /^(Add an expense before submitting\.|Claim not found|This claim |This account is not active|No approver could be resolved|No approval workflow|This workflow has no first step|The resolved approver)/;
-const claimRefusal = (message: string | undefined, fallback: string) => (message && CLAIM_REFUSALS.test(message) ? message : fallback);
+const claimRefusal = (message: string | undefined, fallback: string) => (message && CLAIM_REFUSALS.test(message) ? plainMessage(message, fallback) : fallback);
 
 /**
  * One database call (submit_reimbursement_claim): the status move, the "at least one expense" rule and the routing to the first approver
@@ -184,7 +185,7 @@ export async function submitClaim(claimId: string): Promise<{ error: string | nu
   revalidatePath("/approvals");
   if (data === "submitted" || data === "already_submitted") return { error: null };
   // The database refused (nothing changed): its own words when they are written for the person, one plain sentence otherwise.
-  if (error && (CLAIM_REFUSALS.test(error.message ?? "") || databaseAnswered(error))) return { error: claimRefusal(error.message, "The claim was not submitted. It is still a draft: check it and try again.") };
+  if (error && (CLAIM_REFUSALS.test((error?.message ?? "")) || databaseAnswered(error))) return { error: claimRefusal(error.message, "The claim was not submitted. It is still a draft: check it and try again.") };
   // No answer (lost connection or lost reply): the claim may have been submitted. Read it once; never say "still a draft" on a guess.
   const now = await freshStatus(supabase, "reimbursement_claims", claimId);
   if (now === "submitted" || now === "pending_approval") return { error: null };
@@ -203,7 +204,7 @@ export async function cancelClaim(claimId: string): Promise<{ error: string | nu
   revalidatePath(`/reimbursements/${claimId}`);
   revalidatePath("/approvals");
   if (data === "cancelled" || data === "already_cancelled") return { error: null };
-  if (error && (CLAIM_REFUSALS.test(error.message ?? "") || databaseAnswered(error))) return { error: claimRefusal(error.message, "The claim was not cancelled. Reload the page and check its status.") };
+  if (error && (CLAIM_REFUSALS.test((error?.message ?? "")) || databaseAnswered(error))) return { error: claimRefusal(error.message, "The claim was not cancelled. Reload the page and check its status.") };
   // No answer: the claim may have been cancelled. Read it once; never say "not cancelled" on a guess.
   if ((await freshStatus(supabase, "reimbursement_claims", claimId)) === "cancelled") return { error: null };
   return { error: COULD_NOT_CONFIRM };
@@ -225,7 +226,7 @@ export async function deleteDraftClaim(claimId: string): Promise<{ error: string
   for (const rp of receiptPaths) { const f = await msLookup("receipts", rp); if (f === "unreadable") return { error: DELETE_LOOKUP_FAILED }; if (f === "none") await removeHrFile("receipts", rp, () => supabase.storage.from("receipts")); else inMs.push(rp); }
   const { data, error } = await supabase.from("reimbursement_claims").delete().eq("id", claimId).select("id");
   revalidatePath("/reimbursements");
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
   if (inMs.length > 0) {
     if ((data?.length ?? 0) === 0) return { error: DELETE_NOT_DONE };
     let ok = true; for (const rp of inMs) ok = (await msRemove("receipts", rp, companyOfPath(rp))) && ok;

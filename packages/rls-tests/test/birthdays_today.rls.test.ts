@@ -222,11 +222,25 @@ describe("birthdays_today / birthdays_upcoming", () => {
       expect(String(cols.find((c: { proname: string }) => c.proname === "birthdays_today").res)).not.toContain("id");
     });
     it("called as a signed-in user it derives the viewer from the session (real clock)", async () => {
-      await db.seed(`update employees set date_of_birth = ((now() at time zone 'Asia/Dubai')::date - interval '30 years')::date where id = '${E(idx.Una!)}'`);
-      const mine = await db.asUser(uid("Eve"), (q) => q("select kind, display_name from birthdays_today()")).then((r) => r.rows);
+      // The real clock decides the day, so every fixture birthday is placed relative to it: Una on the current Dubai date, everyone else half a year away (so no other fixture
+      // person, whatever their fixed date above, can be celebrating in any of the three countries). 1996 is a leap year, so 29 February is a valid month and day.
+      const original = (await db.seed("select id, date_of_birth::text as d from employees where date_of_birth is not null")).rows as { id: string; d: string }[];
+      const dubaiToday = async () => (await db.seed("select (now() at time zone 'Asia/Dubai')::date::text as d")).rows[0].d as string;
+      let day: string, mine: unknown[], other: unknown[];
+      try {
+        do { // repeated only if Dubai's date changed while the calls were being made
+          day = await dubaiToday();
+          await db.seed(`update employees set date_of_birth = make_date(1996, extract(month from x.d)::int, extract(day from x.d)::int)
+            from (select id as eid, '${day}'::date + case when id = '${E(idx.Una!)}' then 0 else 180 end as d from employees) x
+            where id = x.eid and date_of_birth is not null`);
+          mine = await db.asUser(uid("Eve"), (q) => q("select kind, display_name from birthdays_today()")).then((r) => r.rows);
+          // a different signed-in person gets their own answer from the same call, and an unrelated person (other country) gets theirs
+          other = await db.asUser(uid("PlWorker"), (q) => q("select display_name from birthdays_today()")).then((r) => r.rows);
+        } while ((await dubaiToday()) !== day);
+      } finally {
+        for (const o of original) await db.seed(`update employees set date_of_birth = '${o.d}' where id = '${o.id}'`);
+      }
       expect(mine).toEqual([{ kind: "colleague", display_name: "Una Fict" }]);
-      // a different signed-in person gets their own answer from the same call, and an unrelated person (other company) gets theirs
-      const other = await db.asUser(uid("PlWorker"), (q) => q("select display_name from birthdays_today()")).then((r) => r.rows);
       expect(other).toEqual([]);
       // the checked private reader and the notice are separate doors: the notice never returns a private value
       const keys = Object.keys((await db.asUser(uid("Eve"), (q) => q("select * from birthdays_today()"))).fields.reduce((a: Record<string, number>, f) => ({ ...a, [f.name]: 1 }), {} as Record<string, number>));

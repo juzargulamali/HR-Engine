@@ -106,7 +106,7 @@ describe("resendInvite and adminSendPasswordReset", () => {
     vi.mocked(getCurrentSession).mockResolvedValue(SYS_ADMIN);
     expect((await resendInvite("nope")).error).toBe("Invalid email.");
     const c = userClient({ id: TARGET_ID }, { message: "smtp down" });
-    expect((await resendInvite("invited@example.invalid")).error).toBe("smtp down");
+    expect((await resendInvite("invited@example.invalid")).error).toBe("That couldn’t be completed. Reload and check before trying again.") /* a raw mail error is never shown */;
     expect(c.rpc).not.toHaveBeenCalled();
   });
 
@@ -226,12 +226,12 @@ describe("deleteUserAccount", () => {
   });
   it("service refusal: the exact link and roles are put back and verified", async () => {
     asAdmin(); const w = world({ deleteError: "service unavailable", userStays: true });
-    expect((await deleteUserAccount(TARGET_ID)).error).toMatch(/could not be deleted \(service unavailable\)\. Nothing was changed/);
+    expect((await deleteUserAccount(TARGET_ID)).error).toMatch(/could not be deleted\. Nothing was changed/);
     expect(links(w)).toBe(1); expect(activeRoles(w)).toBe(2);
   });
   it("a thrown error while the login still exists restores everything", async () => {
     asAdmin(); const w = world({ deleteThrows: true });
-    expect((await deleteUserAccount(TARGET_ID)).error).toMatch(/socket hang up\)\. Nothing was changed/);
+    expect((await deleteUserAccount(TARGET_ID)).error).toMatch(/could not be deleted\. Nothing was changed/);
     expect(links(w)).toBe(1); expect(activeRoles(w)).toBe(2);
   });
   it("a thrown error after the login was in fact deleted is reconciled as a success", async () => {

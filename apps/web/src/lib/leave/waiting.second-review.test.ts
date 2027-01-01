@@ -75,3 +75,17 @@ describe("the work list of HR Admin and Finance", () => {
     for (const bad of [null, {}, "x", [{ ...item, can_agree: "yes" }], [{ ...item, employee_name: "" }], [{ ...item, kind: "other" }]]) expect(parseLeaveSecondReviewsToDecide(bad)).toBeNull();
   });
 });
+
+describe("one next actor", () => {
+  const state = parseLeaveWaitingState({
+    request_id: "r-1", waiting: true,
+    step: { approval_id: "a-1", state: "with_reviewer", owner: "reviewer", reviewer_name: "Fictional Manager", role: "Manager" },
+    reviews: [{ kind: "closed_period", label: "payroll already submitted", reviewer_role: "finance", status: "requested" }],
+  })!;
+
+  it("an outstanding second review is the only thing the requester is told to wait for", () => {
+    expect(leaveWaitingLines(state, "requester").map((l) => l.text)).toEqual([
+      "Next: Finance must agree before Fictional Manager can approve this (payroll already submitted). There is nothing you need to do.",
+    ]);
+  });
+});

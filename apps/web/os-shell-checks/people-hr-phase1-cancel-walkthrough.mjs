@@ -15,7 +15,10 @@ const PHONE = { width: 390, height: 844 };
 const browser = await chromium.launch();
 let page = null; let fails = 0; let passes = 0;
 const as = async (email) => { if (page) await page.context().close(); page = await newPage(browser, PHONE, "dark", { hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); await login(page, `${email}@e2e.local`); };
+// ONLY_STEPS="regex" runs just the named steps (the ones being re-checked and the setup they need); the summary then counts only those.
+const ONLY = process.env.ONLY_STEPS ? new RegExp(process.env.ONLY_STEPS) : null;
 const step = async (name, fn) => {
+  if (ONLY && !ONLY.test(name)) return;
   try { await fn(); passes++; console.log("PASS", name); }
   catch (e) { fails++; console.log("FAIL", name, "::", String(e.message).split("\n")[0]); await page?.screenshot({ path: `${SHOTS}/fail-${name.replace(/\W+/g, "_").slice(0, 44)}.png`, fullPage: true }).catch(() => {}); }
 };
@@ -63,6 +66,7 @@ await step("onboarding: create an employee with identity and job only; the profi
   EMPNO = one(`select employee_number from employees where id = '${EMP}'`);
   await page.getByTestId("setup-checklist").waitFor();
   if (one(`select count(*) from employees where employee_number = '${EMPNO}'`) !== "1") throw new Error("not exactly one employee");
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   if (!/To do/.test(await page.getByTestId("setup-status-compensation").innerText())) throw new Error("pay should still be to do");
   await noHScroll("the new profile");
   await page.screenshot({ path: `${SHOTS}/1-created-phone.png`, fullPage: true });
@@ -76,6 +80,7 @@ await step("leave midway and resume: the directory flags the unfinished setup, t
   await page.waitForURL(/\/employees\/[0-9a-f-]{36}/);
   if (page.url().match(/employees\/([0-9a-f-]{36})/)[1] !== EMP) throw new Error("resuming opened a different record");
   await page.getByTestId("setup-checklist").waitFor();
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   await page.getByTestId("setup-step-compensation").getByRole("link").first().click();
   await page.getByTestId("change-employment-form").waitFor();
   const t = await body();
@@ -94,14 +99,17 @@ await step("current terms show the pay before the change", async () => {
   if (!/7250 AED \(basic 6500, others 750\)/.test(await page.getByTestId("current-terms").innerText().then((x) => x.replace(/\s+/g, " ")))) throw new Error(`current terms: ${await page.getByTestId("current-terms").innerText()}`);
 });
 
-let EVENT = "";
-await step("schedule a future pay change: the sentence says scheduled; it is listed as not in force yet; current pay is exactly as before", async () => {
+let EVENT = ""; let HOLD = "";
+const hold = () => one(`select coalesce(conflict_at::text, 'none') || ' | ' || coalesce(conflict_reason, 'none') from employee_career_events where id = '${EVENT}'`);
+// A pay change on record now waits for other people before it can apply; what is cancelled here is that waiting change.
+await step("schedule a future pay change: the sentence says it needs approval; it is listed as not in force yet; current pay is exactly as before", async () => {
   await go(`/employees/${EMP}?tab=employment&change=salary`);
   await page.getByTestId("change-employment-form").waitFor();
   await page.locator("#effectiveDate").fill(plus(30)); await page.locator("#newBasicSalary").fill("7200");
-  if (!/Scheduled/i.test(await page.getByTestId("change-employment-effect").innerText())) throw new Error("the effect sentence does not say it is scheduled");
-  await page.getByRole("button", { name: /Schedule|Save|Record|Change/ }).last().click();
-  await until(() => one(`select count(*) from employee_career_events where employee_id = '${EMP}' and applied_at is null and dismissed_at is null`) === "1");
+  if (!/second authorised person approves[\s\S]*applied automatically that day/.test(await page.getByTestId("change-employment-effect").innerText())) throw new Error("the effect sentence does not say it needs approval and is applied on its date");
+  await page.locator("#note").fill("Fictional: agreed annual review");
+  await page.getByRole("button", { name: /Schedule|Save|Record|Change|Send/ }).last().click();
+  await until(() => one(`select count(*) from pay_change_approvals where employee_id = '${EMP}' and status = 'waiting'`) === "1");
   EVENT = one(`select id from employee_career_events where employee_id = '${EMP}' and applied_at is null`);
   if (paySnapshot() !== PAY_BEFORE) throw new Error(`current pay moved: ${paySnapshot()} vs ${PAY_BEFORE}`);
   await go(`/employees/${EMP}?tab=employment`);
@@ -132,11 +140,14 @@ await as("hr1");
 await step("the HR Admin cancels it in two taps: the first only asks, the second cancels", async () => {
   await go(`/employees/${EMP}?tab=employment`);
   const form = page.getByTestId(`cancel-form-${EVENT}`);
-  await form.getByRole("button", { name: /Cancel this change/ }).click();
+  await form.getByRole("button", { name: /Cancel this (held )?change/ }).click();
   if (one(`select dismissed_at is null from employee_career_events where id = '${EVENT}'`) !== "t") throw new Error("the first tap already cancelled it");
+  HOLD = hold();   // a change waiting for approval carries its hold; cancelling and the daily job must leave it exactly as it was
+  console.log("     hold before cancelling:", HOLD);
   await page.screenshot({ path: `${SHOTS}/3-asking-phone.png`, fullPage: true });
   await form.getByRole("button", { name: /Yes, cancel this change/ }).click();
   await until(() => one(`select dismissed_at is not null from employee_career_events where id = '${EVENT}'`) === "t");
+  if (one(`select status || ' ' || (withdrawn_at is not null) || ' ' || (decided_at is null) from pay_change_approvals where career_event_id = '${EVENT}'`) !== "withdrawn true true") throw new Error("the approval of the cancelled change was not withdrawn, undecided");
 });
 
 await step("after cancelling: current pay is exactly as before (same pay version, one version); the change is gone from Scheduled changes and appears in History as cancelled, never applied", async () => {
@@ -156,12 +167,14 @@ await step("after cancelling: current pay is exactly as before (same pay version
   await page.screenshot({ path: `${SHOTS}/4-cancelled-in-history-phone.png`, fullPage: true });
 });
 
-await step("the daily job on the change's date does not apply a cancelled change: nothing applied, nothing held, the cancelled event stays unapplied, pay unchanged", async () => {
+await step("the daily job on the change's date does not apply a cancelled change: nothing applied, no new hold, the cancelled event stays unapplied, pay unchanged", async () => {
   const appliedBefore = one(`select count(*) from employee_career_events where employee_id = '${EMP}' and applied_at is not null`);   // the first salary entry is an applied event
   const r = one(`select (apply_due_employment_changes(((current_date + 31)::timestamp + interval '12 hours') at time zone 'UTC') ->> 'applied') || ' ' || (apply_due_employment_changes(((current_date + 31)::timestamp + interval '12 hours') at time zone 'UTC') ->> 'conflicts')`);
   if (r !== "0 0") throw new Error(`the job applied or held something for a cancelled change: ${r}`);
   if (one(`select count(*) from employee_career_events where employee_id = '${EMP}' and applied_at is not null`) !== appliedBefore) throw new Error("an applied event appeared after the job ran");
-  if (one(`select applied_at is null and dismissed_at is not null and conflict_at is null from employee_career_events where id = '${EVENT}'`) !== "t") throw new Error("the cancelled event changed state");
+  if (one(`select applied_at is null and dismissed_at is not null from employee_career_events where id = '${EVENT}'`) !== "t") throw new Error("the cancelled event changed state");
+  if (hold() !== HOLD) throw new Error(`the job changed the hold on the cancelled event: ${hold()} vs ${HOLD}`);
+  if (one(`select status from pay_change_approvals where career_event_id = '${EVENT}'`) !== "withdrawn") throw new Error("the withdrawn approval changed");
   if (paySnapshot() !== PAY_BEFORE) throw new Error("pay moved after the job ran");
 });
 

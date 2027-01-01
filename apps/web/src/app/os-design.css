@@ -66,39 +66,39 @@ html:not([data-theme="light"]):has(.os-v2) {
 }
 /* ENGINIOUS Signature palette (Phase 1B): the V3.1.1 colours, applied only while the signed-in shell (.os-signature) is on screen. The sign-in pages keep the values above. */
 html:not([data-theme="light"]):has(.os-signature) {
-  --background: 198 38% 5.1%;
-  --chrome: 195 33% 7.1%;
-  --card: 197 31% 11.4%;
-  --raised: 199 26% 14.3%;
-  --field: 200 38% 6.3%;
-  --ctl-border: 198 17% 30%;
-  --fill-teal: 184 69% 50%;
+  --background: 207.3 37.9% 5.7%;
+  --chrome: 201 41.7% 9.4%;
+  --card: 201.6 42.4% 11.6%;
+  --raised: 199.4 41.3% 14.7%;
+  --field: 201.2 45.9% 7.3%;
+  --ctl-border: 200.5 25.2% 32%;
+  --fill-teal: 183.7 69.4% 50%;
   --fill-blue: 213 92% 66%;
   --fill-amber: 38 94% 58%;
   --fill-red: 6 84% 66%;
   --fill-green: 152 55% 52%;
-  --foreground: 192 26% 96.3%;
-  --card-foreground: 192 26% 96.3%;
-  --muted-foreground: 199 17% 74.1%;
-  --subtle: 198 14% 64.3%;
-  --primary: 184 69% 50%;
-  --primary-foreground: 194 64% 7.6%;
-  --secondary: 198 29% 13.3%;
-  --secondary-foreground: 192 22% 93%;
-  --muted: 198 29% 13.3%;
-  --accent: 183 76% 66.1%;
-  --accent-foreground: 194 64% 7.6%;
-  --destructive: 10 100% 75.9%;
-  --destructive-foreground: 10 60% 10%;
-  --success: 150 59% 69.2%;
-  --success-foreground: 152 60% 8%;
-  --warning: 36 87% 70.2%;
-  --warning-foreground: 40 80% 8%;
-  --border: 198 18% 22.5%;
-  --input: 196 14% 46%;
-  --ring: 180 83% 66.3%;
-  --brand-deep: 186 66% 44%;
-  --brand-glow: 184 69% 52%;
+  --foreground: 193.3 47.4% 96.3%;
+  --card-foreground: 193.3 47.4% 96.3%;
+  --muted-foreground: 197.6 27.4% 75.7%;
+  --subtle: 198.9 21.3% 65.1%;
+  --primary: 180 69.9% 67.5%;
+  --primary-foreground: 180 65.2% 9%;
+  --secondary: 198 41.7% 14.1%;
+  --secondary-foreground: 192 42.9% 93.1%;
+  --muted: 198 41.7% 14.1%;
+  --accent: 180 69.9% 67.5%;
+  --accent-foreground: 180 65.2% 9%;
+  --destructive: 12.5 98.4% 76.1%;
+  --destructive-foreground: 10.9 64.7% 10%;
+  --success: 170 67.9% 58.4%;
+  --success-foreground: 161.5 68.4% 7.5%;
+  --warning: 31.8 86.1% 69%;
+  --warning-foreground: 31.7 75% 9.4%;
+  --border: 198.3 34.6% 20.4%;
+  --input: 199.1 20.2% 45.7%;
+  --ring: 180 69.9% 67.5%;
+  --brand-deep: 184.5 72.1% 43.5%;
+  --brand-glow: 180 69.9% 67.5%;
   --os-info: 213 92% 72%;
   --os-amber: 38 94% 62%;
   --os-red: 6 88% 72%;
@@ -108,9 +108,9 @@ html:not([data-theme="light"]):has(.os-signature) {
   --os-card-shadow: inset 0 1px 0 hsl(180 50% 90% / 0.05), 0 8px 24px -14px hsl(195 80% 2% / 0.8);
   --os-warm: 34 36% 13.5%;
   --os-cool: 178 36% 13%;
-  --work: 198 29% 8.8%;
-  --brand-accent: 192 58% 35.1%;
-  --sel: 186 60% 15.7%;
+  --work: 203.3 42.9% 8.2%;
+  --brand-accent: 183.7 69.4% 50%;
+  --sel: 180 52.8% 14.1%;
 }
 html[data-theme="light"]:has(.os-v2) {
   --background: 195 26% 91%;
@@ -157,39 +157,39 @@ html[data-theme="light"]:has(.os-v2) {
   --os-cool: 168 50% 93%;
 }
 html[data-theme="light"]:has(.os-signature) {
-  --background: 200 40% 94.1%;
-  --chrome: 198 42% 95.3%;
-  --card: 0 0% 100%;
-  --raised: 200 40% 99.2%;
-  --field: 200 33% 94.7%;
-  --ctl-border: 202 17% 62%;
-  --fill-teal: 191 58% 26.9%;
+  --background: 203.1 52% 95.1%;
+  --chrome: 193.3 69.2% 97.5%;
+  --card: 195 100% 99.2%;
+  --raised: 0 0% 100%;
+  --field: 200 54.5% 95.7%;
+  --ctl-border: 204.5 22.2% 61.2%;
+  --fill-teal: 189.9 100% 33.3%;
   --fill-blue: 213 80% 46%;
   --fill-amber: 33 94% 40%;
   --fill-red: 355 70% 46%;
   --fill-green: 152 62% 32%;
-  --foreground: 208 52% 10.6%;
-  --card-foreground: 208 52% 10.6%;
-  --muted-foreground: 206 21% 34.7%;
-  --subtle: 205 17% 40.8%;
-  --primary: 191 58% 26.9%;
+  --foreground: 201.1 49.3% 14.7%;
+  --card-foreground: 201.1 49.3% 14.7%;
+  --muted-foreground: 203.3 28% 34.3%;
+  --subtle: 204.7 24.9% 40.2%;
+  --primary: 185.5 100% 23.5%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 193 39% 95.5%;
-  --secondary-foreground: 208 45% 14%;
-  --muted: 193 39% 95.5%;
-  --accent: 190 72% 23.7%;
+  --secondary: 201.2 54.8% 93.9%;
+  --secondary-foreground: 206.1 53.5% 16.9%;
+  --muted: 201.2 54.8% 93.9%;
+  --accent: 185.5 100% 23.5%;
   --accent-foreground: 0 0% 100%;
-  --destructive: 6 63% 40.8%;
+  --destructive: 7.7 54.9% 41.8%;
   --destructive-foreground: 0 0% 100%;
-  --success: 158 69% 23.1%;
+  --success: 171.8 92.8% 21.8%;
   --success-foreground: 0 0% 100%;
-  --warning: 37 94% 25.9%;
+  --warning: 31.9 84% 29.4%;
   --warning-foreground: 0 0% 100%;
-  --border: 199 26% 85.7%;
-  --input: 202 17% 48%;
-  --ring: 187 100% 23.3%;
-  --brand-deep: 191 60% 25%;
-  --brand-glow: 189 62% 31%;
+  --border: 203.5 35.4% 87.3%;
+  --input: 204 17.9% 50.8%;
+  --ring: 186.1 85.2% 29.2%;
+  --brand-deep: 188.5 92.5% 21%;
+  --brand-glow: 187.2 93.4% 29.6%;
   --os-info: 213 80% 40%;
   --os-amber: 30 95% 24%;
   --os-red: 355 68% 40%;
@@ -199,9 +199,9 @@ html[data-theme="light"]:has(.os-signature) {
   --os-card-shadow: 0 1px 2px hsl(200 40% 20% / 0.06), 0 6px 18px -10px hsl(200 40% 20% / 0.18);
   --os-warm: 38 92% 94%;
   --os-cool: 168 50% 93%;
-  --work: 200 33% 98.2%;
-  --brand-accent: 184 69% 40.8%;
-  --sel: 175 52% 90.2%;
+  --work: 200 60% 98%;
+  --brand-accent: 189.9 100% 33.3%;
+  --sel: 186 55.6% 89.4%;
 }
 /* A faint teal glow at the top of a migrated page in the dark theme: depth, not decoration on content. */
 /* A faint teal glow at the top of a migrated page in the dark theme: depth, not decoration on content. (The Signature shell replaces it with one fixed layer in os-signature.css.) */
@@ -212,35 +212,35 @@ html:not([data-theme="light"]):has(.os-v2) body {
 
 /* ------------------------------------------------------------------ the shell: dark in both themes */
 .os-chrome {
-  --chrome: 195 33% 7.1%;
-  --foreground: 192 26% 96.3%;
-  --muted-foreground: 199 17% 74.1%;
-  --subtle: 198 14% 64.3%;
-  --border: 198 18% 22.5%;
-  --secondary: 198 29% 13.3%;
-  --secondary-foreground: 192 22% 93%;
-  --raised: 199 26% 14.3%;
-  --field: 200 38% 6.3%;
-  --input: 196 14% 46%;
-  --primary: 184 69% 50%;
-  --primary-foreground: 194 64% 7.6%;
-  --accent: 183 76% 66.1%;
-  --ring: 180 83% 66.3%;
-  --card: 197 31% 11.4%;
-  --card-foreground: 192 26% 96.3%;
-  --destructive: 10 100% 75.9%;
-  --warning: 36 87% 70.2%;
-  --success: 150 59% 69.2%;
+  --chrome: 201 41.7% 9.4%;
+  --foreground: 193.3 47.4% 96.3%;
+  --muted-foreground: 197.6 27.4% 75.7%;
+  --subtle: 198.9 21.3% 65.1%;
+  --border: 198.3 34.6% 20.4%;
+  --secondary: 198 41.7% 14.1%;
+  --secondary-foreground: 192 42.9% 93.1%;
+  --raised: 199.4 41.3% 14.7%;
+  --field: 201.2 45.9% 7.3%;
+  --input: 199.1 20.2% 45.7%;
+  --primary: 180 69.9% 67.5%;
+  --primary-foreground: 180 65.2% 9%;
+  --accent: 180 69.9% 67.5%;
+  --ring: 180 69.9% 67.5%;
+  --card: 201.6 42.4% 11.6%;
+  --card-foreground: 193.3 47.4% 96.3%;
+  --destructive: 12.5 98.4% 76.1%;
+  --warning: 31.8 86.1% 69%;
+  --success: 170 67.9% 58.4%;
   --os-info: 213 92% 72%;
   --os-amber: 38 94% 62%;
   --os-red: 6 88% 72%;
   --os-green: 152 55% 58%;
   --os-purple: 268 80% 80%;
-  --brand-deep: 186 66% 44%;
-  --brand-glow: 184 69% 52%;
+  --brand-deep: 184.5 72.1% 43.5%;
+  --brand-glow: 180 69.9% 67.5%;
   background: hsl(var(--chrome));
   color: hsl(var(--foreground));
-  --sel: 186 60% 15.7%;
+  --sel: 180 52.8% 14.1%;
 }
 .os-topbar { border-bottom: 1px solid hsl(var(--border)); }
 

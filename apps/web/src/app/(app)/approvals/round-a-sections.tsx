@@ -1,4 +1,6 @@
+import { momentDateText } from "@/lib/format/business-date";
 import Link from "next/link";
+import { dateText } from "@/lib/projects/format";
 import type { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadError } from "@/components/workspace/states";
@@ -8,6 +10,7 @@ import { NOTICE_STATUS, gapWaiting, parseAttendanceGaps, type AttendanceGap, par
 import { NoticeComparison } from "./notice-comparison";
 import { localDateTime } from "@/lib/roundA/comparison";
 import { DecisionButtons } from "./decision-buttons";
+import { noticeIsMine } from "./work";
 import { ApplyChangeForm, WithdrawChangeForm, AuthorisePayForm, FactsForm, CorrectionAnswerForm, CorrectionReviewForm, GapAnswerForm } from "./round-a-controls";
 
 /** "absent" = this database has not had the update yet (nothing is said); "failed" = the read failed (said, never shown as nothing waiting). */
@@ -28,13 +31,13 @@ async function rpcList<T>(supabase: Client, fn: "hr_attendance_gap_list" | "leav
   return { state: "failed" };
 }
 
-export interface ExitCorrectionRow { id: string; employee_id: string; original_last_day: string; proposed_last_day: string; reason: string; prepared_at: string; employees: { first_name: string; last_name: string } | null }
+export interface ExitCorrectionRow { id: string; employee_id: string; original_last_day: string; proposed_last_day: string; reason: string; prepared_at: string; prepared_by?: string; employees: { first_name: string; last_name: string } | null }
 
 /** Recorded last days waiting for a CEO or CTO's approval. Read only for someone who is one. */
 async function loadExitCorrections(supabase: Client, isExecutive: boolean): Promise<Load<ExitCorrectionRow>> {
   if (!isExecutive) return { state: "ok", rows: [] };
   try {
-    const { data, error } = await supabase.from("employment_exit_corrections").select("id, employee_id, original_last_day, proposed_last_day, reason, prepared_at, employees(first_name, last_name)").eq("status", "pending").order("prepared_at");
+    const { data, error } = await supabase.from("employment_exit_corrections").select("id, employee_id, original_last_day, proposed_last_day, reason, prepared_at, prepared_by, employees(first_name, last_name)").eq("status", "pending").order("prepared_at");
     if (error || !data) return { state: "failed" };
     return { state: "ok", rows: data as unknown as ExitCorrectionRow[] };
   } catch {
@@ -82,7 +85,7 @@ const day = (from: string, to: string) => (from === to ? from : `${from} to ${to
 const money = (n: number | string | null, currency: string | null) => (n === null ? "none" : `${currency ?? ""} ${Number(n).toLocaleString("en-GB")}`.trim());
 const allowances = (a: Record<string, unknown> | null) => Object.entries(a ?? {}).map(([k, v]) => `${k.replace(/_/g, " ")} ${String(v)}`).join(", ") || "none";
 
-export function RoundASections({ load }: { load: RoundALoad }) {
+export function RoundASections({ load, viewerUserId, timeZone = "Asia/Dubai" }: { load: RoundALoad; viewerUserId?: string; timeZone?: string }) {
   const { hrLeave, notices, pay, exits, gaps, overdue } = load;
   return (
     <>
@@ -96,7 +99,7 @@ export function RoundASections({ load }: { load: RoundALoad }) {
                 const next = attentionNext(r);
                 return (
                   <li key={`${r.kind}:${r.ref_id}`} className="space-y-1 [overflow-wrap:anywhere]">
-                    <p><strong className="text-warning">{PROBLEM_WORDS[r.problem]}</strong> · {KIND_WORDS[r.kind]} · {r.subject}{r.date ? `, ${r.date}` : ""}{r.waiting_for ? ` · waiting for ${r.waiting_for}` : ""} · {r.working_days === null ? "age in working days not counted" : `${r.working_days} working day${r.working_days === 1 ? "" : "s"}`}, since {r.since.slice(0, 10)}</p>
+                    <p><strong className="text-warning">{PROBLEM_WORDS[r.problem]}</strong> · {KIND_WORDS[r.kind]} · {subjectWords(r.subject)}{r.date ? `, ${dateText(r.date)}` : ""}{r.waiting_for ? ` · waiting for ${r.waiting_for}` : ""} · {r.working_days === null ? "age in working days not counted" : `${r.working_days} working day${r.working_days === 1 ? "" : "s"}`}, since {momentDateText(r.since, timeZone)}</p>
                     <p>{next.words}{next.href ? <> <Link className="inline-flex min-h-11 items-center text-accent underline underline-offset-2 sm:min-h-0" href={next.href}>{next.link}</Link></> : null}</p>
                   </li>
                 );
@@ -113,7 +116,7 @@ export function RoundASections({ load }: { load: RoundALoad }) {
             <p className="text-sm text-muted-foreground">The manager has confirmed cover. One decision here settles the request; refusing it ends it.</p>
             <ul className="space-y-4">
               {hrLeave.rows.map((r) => (
-                <li key={r.approval_id} className="space-y-2 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
+                <li key={r.approval_id} data-actionable className="space-y-2 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
                   <p><strong>{r.employee_name}</strong> <span className="text-muted-foreground">· {leaveTypeLabel(r.leave_type_code)} · {day(r.start_date, r.end_date)} · {Number(r.total_days)} day{Number(r.total_days) === 1 ? "" : "s"} · with HR {waitingSince(r.step_since)}</span></p>
                   <p><span className="text-muted-foreground">Why HR decides: </span>{r.reasons.map((x) => x.label).join("; ")}.</p>
                   <p><span className="text-muted-foreground">Cover confirmed by: </span>{r.manager_name ?? "name not recorded"}{r.manager_note ? `: ${r.manager_note}` : ""}</p>
@@ -133,7 +136,7 @@ export function RoundASections({ load }: { load: RoundALoad }) {
           <CardContent>
             <ul className="space-y-3">
               {exits.rows.map((r) => (
-                <li key={r.id} className="space-y-1 text-sm">
+                <li key={r.id} data-actionable={r.prepared_by !== viewerUserId || undefined} className="space-y-1 text-sm">
                   <p><strong>{r.employees ? `${r.employees.first_name} ${r.employees.last_name}` : "Name not available"}</strong> <span className="text-muted-foreground">· recorded {r.original_last_day}, proposed {r.proposed_last_day} · waiting {waitingSince(r.prepared_at)}</span></p>
                   <p><span className="text-muted-foreground">HR&apos;s reason: </span>{r.reason}</p>
                   <Link className="inline-flex min-h-11 items-center text-accent underline underline-offset-2" href={`/employees/${r.employee_id}`}>Open the record to decide</Link>
@@ -150,8 +153,8 @@ export function RoundASections({ load }: { load: RoundALoad }) {
           <CardContent>
             <ul className="space-y-4">
               {pay.rows.map((r) => (
-                <li key={r.id} className="space-y-1 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
-                  <p><strong>{r.employee_name}</strong> <span className="text-muted-foreground">· from {r.effective_date} · prepared by {r.prepared_by ?? "HR"} · waiting {waitingSince(r.prepared_at)}</span></p>
+                <li key={r.id} data-actionable={r.can_authorise === true || undefined} className="space-y-1 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
+                  <p><strong>{r.employee_name}</strong> <span className="text-muted-foreground">· from {dateText(r.effective_date)} · prepared by {r.prepared_by ?? "HR"} · waiting {waitingSince(r.prepared_at)}</span></p>
                   <p>Basic: {money(r.current_base, r.currency)} → <strong>{money(r.proposed_base, r.currency)}</strong>. Allowances: {allowances(r.current_allowances)} → {allowances(r.proposed_allowances)}.</p>
                   <p><span className="text-muted-foreground">Reason: </span>{r.reason}</p>
                   <p>{r.needs_authority && !r.authorised_by
@@ -171,8 +174,8 @@ export function RoundASections({ load }: { load: RoundALoad }) {
           <CardContent>
             <ul className="space-y-4">
               {gaps.rows.map((g) => (
-                <li key={g.id} className="space-y-1 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
-                  <p><strong>{g.mine ? "Your report" : g.employee_name}</strong> <span className="text-muted-foreground">· {g.work_date} {g.from_time.slice(0, 5)} to {g.to_time.slice(0, 5)}{g.project_name ? ` · ${g.project_name}` : ""}</span></p>
+                <li key={g.id} data-actionable={g.can_respond || g.can_resolve || undefined} className="space-y-1 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
+                  <p><strong>{g.mine ? "Your report" : g.employee_name}</strong> <span className="text-muted-foreground">· {dateText(g.work_date)}, {g.from_time.slice(0, 5)} to {g.to_time.slice(0, 5)}{g.project_name ? ` · ${g.project_name}` : ""}</span></p>
                   <p>{g.facts}</p>
                   <p className="text-muted-foreground">{gapWaiting(g)}</p>
                   {g.route_note ? <p className="text-warning">{g.route_note}</p> : null}
@@ -192,6 +195,20 @@ export function RoundASections({ load }: { load: RoundALoad }) {
   );
 }
 
+/** "Payroll 2026-12, ..." names its month in words. */
+const subjectWords = (subject: string) => subject.replace(/^Payroll (\d{4})-(\d{2})\b/, (_, y: string, m: string) => `Payroll ${new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(Number(y), Number(m) - 1, 1)))}`);
+
+/** The stored effect sentence, shown with the app's own date and status words. Display only: the record keeps what was written. */
+const effectWords = (effect: string, applied: boolean) => (applied ? effect.replace("would change from", "changed from").replace("would be removed", "was removed") : effect).replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => dateText(d)).replace(/\b(partial_day|not_recorded)\b/g, (w) => w.replace("_", " ")).replace(/\b(\d+)\.00 h\b/g, "$1 h");
+
+/** Where the item stands, addressed to the reader, with the next step where the workflow has exactly one. */
+const noticeStatus = (n: CorrectionNotice) => {
+  if (n.status === "awaiting_employee" && n.mine) return "Waiting for your answer";
+  if (n.status === "confirmed" && !n.effective && n.change_kind) return n.mine ? "You confirmed it. HR applies it next; nothing changes until then." : "Confirmed by the employee. HR applies it or withdraws it.";
+  if (n.status === "confirmed" && n.mine) return "You confirmed it";
+  return NOTICE_STATUS[n.status] ?? n.status;
+};
+
 export function CorrectionNotices({ load }: { load: Load<CorrectionNotice> }) {
   if (load.state === "absent") return null;
   if (load.state === "failed") return <Failed title="Changes to records" what="the changes to records" />;
@@ -202,12 +219,12 @@ export function CorrectionNotices({ load }: { load: Load<CorrectionNotice> }) {
       <CardContent>
         <ul className="space-y-4">
           {load.rows.map((n) => (
-            <li key={n.id} id={`change-${n.id}`} className="scroll-mt-16 space-y-1 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
+            <li key={n.id} id={`change-${n.id}`} data-actionable={noticeIsMine(n) || undefined} className="scroll-mt-16 space-y-1 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
               <p><strong>{n.mine ? "Your record" : n.employee_name}</strong> <span className="text-muted-foreground">· {n.effective ? "changed" : "proposed"} by {n.changed_by ?? "HR"} on {localDateTime(n.changed_at, n.time_zone)}</span></p>
-              <p>{n.effect}</p>
+              <p>{effectWords(n.mine ? n.effect : n.effect.replace(/^Your /, "Their "), Boolean(n.effective))}</p>
               <NoticeComparison notice={n} />
               {n.reason ? <p><span className="text-muted-foreground">Reason: </span>{n.reason}</p> : null}
-              <p className="text-muted-foreground">{NOTICE_STATUS[n.status] ?? n.status}{n.resolved_by ? ` · decided by ${n.resolved_by}` : ""}</p>
+              <p className="text-muted-foreground">{noticeStatus(n)}{n.resolved_by ? ` · decided by ${n.resolved_by}` : ""}</p>
               {n.response_note ? <p><span className="text-muted-foreground">Concern: </span>{n.response_note}{n.response_suggestion ? ` Suggested: ${n.response_suggestion}` : ""}</p> : null}
               {n.resolution_note ? <p><span className="text-muted-foreground">Outcome: </span>{n.resolution_note}</p> : null}
               {(n.facts ?? []).map((f, i) => <p key={i}><span className="text-muted-foreground">Facts from {f.by ?? "a colleague"}: </span>{f.note}</p>)}

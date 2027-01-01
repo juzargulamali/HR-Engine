@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { updatePayrollLineAmount } from "@/lib/actions/payroll";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useFiguresHidden } from "@/components/payroll/figures";
 
 /**
  * Inline per-line amount correction. The user always types the positive
@@ -15,12 +16,14 @@ export function EditPayrollLineForm({ lineId, runId, currentAmount }: { lineId: 
   const [value, setValue] = useState(Math.abs(currentAmount).toString());
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const hidden = useFiguresHidden();
 
   return (
     <form
       className="flex items-center gap-1.5"
       onSubmit={(e) => {
         e.preventDefault();
+        if (hidden) return;
         const parsed = Number(value);
         if (!Number.isFinite(parsed) || parsed <= 0) {
           setError("Enter a positive amount.");

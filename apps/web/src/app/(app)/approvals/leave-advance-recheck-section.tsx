@@ -4,6 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadError } from "@/components/workspace/states";
 import { advanceRecheckLine, dayCount, parseAdvanceRecheck, type AdvanceRecheck } from "@/lib/leave/requestPreview";
 
+import { advanceRecheckIsMine } from "./work";
+
 export interface HrAdvanceRecheckRow { requestId: string; employeeId: string; employeeName: string; startDate: string; endDate: string; totalDays: number; recheck: AdvanceRecheck }
 export type LeaveAdvanceRecheckLoad = { state: "absent" } | { state: "failed" } | { state: "ok"; rows: HrAdvanceRecheckRow[] };
 
@@ -61,7 +63,7 @@ export function LeaveAdvanceRechecksForHr({ load }: { load: LeaveAdvanceRecheckL
         <p className="text-sm text-muted-foreground">These Annual Leave requests cannot be approved yet. Nothing has been taken off any balance, and each request is kept as it was sent.</p>
         <ul className="space-y-3">
           {load.rows.map((r) => (
-            <li key={r.requestId} className="space-y-1 rounded-md border p-3" data-testid={`leave-advance-recheck-${r.recheck.state}`}>
+            <li key={r.requestId} data-actionable={advanceRecheckIsMine(r.recheck.state) || undefined} className="space-y-1 rounded-md border p-3" data-testid={`leave-advance-recheck-${r.recheck.state}`}>
               <p className="text-sm">
                 <strong>{r.employeeName}</strong>
                 <span className="text-muted-foreground"> · Annual Leave · {r.startDate === r.endDate ? r.startDate : `${r.startDate} to ${r.endDate}`} · {dayCount(r.totalDays)}</span>

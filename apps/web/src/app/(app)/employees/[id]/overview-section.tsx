@@ -5,7 +5,7 @@ import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { InfoHint } from "@/components/ui/info-hint";
-import { EmploymentStatusBadge } from "@/components/hr/status";
+import { dateText } from "@/lib/projects/format";
 import { LoadError } from "@/components/workspace/states";
 import { cn } from "@/lib/utils";
 import { loadProfileSetup, type HrReadClient, type ProfileViewer } from "@/lib/hr/profile-data";
@@ -51,6 +51,7 @@ export async function OverviewSection({
   isSelf,
   viewer,
   focusStep,
+  justCreated = false,
   queue,
   queueFailed = [],
 }: {
@@ -67,6 +68,8 @@ export async function OverviewSection({
   viewer: ProfileViewer;
   /** The setup step the person came from (`?step=`): its row is highlighted and, for the account step, the link form is highlighted. */
   focusStep?: string;
+  /** Just created: the setup steps start open. */
+  justCreated?: boolean;
   /** This person's items from the HR queue, for a viewer who may see the queue (HR Admin, CEO, CTO); null otherwise. */
   queue?: readonly QueueItem[] | null;
   /** Which parts of the queue could not be read; said, never shown as "nothing to do". */
@@ -122,10 +125,9 @@ export async function OverviewSection({
   return (
     <div className="space-y-4">
       {unreadable.length > 0 ? <LoadError what={unreadable.join(", ")} retryHref={`/employees/${employee.id}`} note="Nothing here is missing: those parts could not be read, and editing is withheld until they load." /> : null}
-      <SetupChecklist steps={setup.steps} employeeName={employeeName} companyName={companyName} focusStep={focusStep} />
-      {queueFailed.length > 0 ? <LoadError what={`part of this person's HR alerts (${queueFailed.join(", ")})`} retryHref={`/employees/${employee.id}`} /> : null}
-      <NextActions exceptions={setup.exceptions} />
-
+      {/* Who they are and what needs doing come first; on a wide screen side by side. The setup list sits with the actions, closed until asked for. */}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-4">
       <Card data-testid="employee-facts">
         <CardHeader>
           <CardTitle className="text-base">At a glance</CardTitle>
@@ -138,16 +140,11 @@ export async function OverviewSection({
             <dd data-testid="fact-department">{departmentName ?? "Not set"}</dd>
             <dt className="text-muted-foreground">Manager</dt>
             <dd data-testid="fact-manager">{managerNameError ? "Could not load" : managerName ?? (isExecutive ? "Not needed (top of the organisation)" : "Not set")}</dd>
-            <dt className="text-muted-foreground">Employment status</dt>
-            <dd>
-              <EmploymentStatusBadge status={employee.employment_status} />
-            </dd>
             <dt className="text-muted-foreground">Hire date</dt>
-            <dd>{employee.hire_date}</dd>
+            <dd>{dateText(employee.hire_date)}</dd>
           </dl>
         </CardContent>
       </Card>
-
       {viewer.canOpenAccess ? (
         <Card data-testid="people-access-card">
           <CardHeader>
@@ -169,11 +166,20 @@ export async function OverviewSection({
           </CardContent>
         </Card>
       ) : null}
+      </div>
+      <div className="min-w-0 space-y-4 empty:hidden">
+        {queueFailed.length > 0 ? <LoadError what={`part of this person's HR alerts (${queueFailed.join(", ")})`} retryHref={`/employees/${employee.id}`} /> : null}
+        <NextActions exceptions={setup.exceptions} />
+        <SetupChecklist steps={setup.steps} employeeName={employeeName} companyName={companyName} focusStep={focusStep} open={justCreated} />
+      </div>
+      </div>
 
       {/* For an HR Admin the same gaps are in Next actions above, each with its link; everyone else keeps this plain notice. */}
       {!viewer.canEditCore && outstanding.length > 0 ? (
         <Alert variant="warning">{outstanding.join(" ")}</Alert>
       ) : null}
+      <Card data-testid="profile-details">
+        <CardContent className="pt-6">
       <EditEmployeeForm
         employee={employee}
         privateFields={privateFields}
@@ -186,6 +192,8 @@ export async function OverviewSection({
         focusAccount={focusStep === "account"}
         focusJob={focusStep === "job"}
       />
+        </CardContent>
+      </Card>
     </div>
   );
 }

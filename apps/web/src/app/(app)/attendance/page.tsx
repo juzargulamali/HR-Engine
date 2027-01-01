@@ -1,3 +1,4 @@
+import { FilterForm, FilterResults, FilterScope } from "@/components/workspace/filter-form";
 import { LoadError } from "@/components/workspace/states";
 import Link from "next/link";
 import { canManageAttendance, isWeekend, getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
@@ -482,6 +483,7 @@ export default async function AttendancePage({
   if (q) hrLinkParams.set("q", q);
 
   return (
+    <FilterScope>
     <div className="space-y-6">
       {fromParam === "alerts" ? <BackLink section="alerts" fallback="/alerts">Alerts</BackLink> : null}
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -499,7 +501,7 @@ export default async function AttendancePage({
 
       <Card>
         <CardContent className="pt-6">
-          <form key={companyId} method="get" className="flex flex-wrap items-end gap-3">
+          <FilterForm key={companyId} values={{ date: workDate, filter, q }} className="flex flex-wrap items-end gap-3">
             <input type="hidden" name="companyId" value={companyId} />
             <div className="space-y-1.5">
               <Label htmlFor="date">Date</Label>
@@ -523,10 +525,11 @@ export default async function AttendancePage({
             <Button type="submit" variant="outline">
               Apply
             </Button>
-          </form>
+          </FilterForm>
         </CardContent>
       </Card>
 
+      <FilterResults of={`${companyId}|${workDate}|${filter}|${q}`} className="space-y-6">
       {isRecoveryDay ? (
         <Alert>
           {isHolidayDate ? `${holiday?.name ?? "Public holiday"} — ` : "Weekly rest day — "}
@@ -621,7 +624,7 @@ export default async function AttendancePage({
             {manualLoadFailed ? (
               <LoadError what="the stored entries for this date" retryHref={`/attendance?${hrLinkParams.toString()}&manual=1`} note="Manual entry is withheld so that nothing is typed over entries that could not be read." />
             ) : (
-              <BulkAttendanceForm key={`${companyId}:${workDate}`} workDate={workDate} rows={manualRows} isRecoveryDay={isRecoveryDay} />
+              <BulkAttendanceForm key={`${companyId}:${workDate}`} userId={session.userId} companyId={companyId} workDate={workDate} rows={manualRows} isRecoveryDay={isRecoveryDay} />
             )}
             <RegisterHistory companyId={companyId} workDate={workDate} names={Object.fromEntries(allRows.map((r) => [r.employeeId, r.name]))} retryHref={`/attendance?${hrLinkParams.toString()}&manual=1`} />
             <p className="text-sm text-muted-foreground">
@@ -632,7 +635,9 @@ export default async function AttendancePage({
           </CardContent>
         </Card>
       ) : null}
+      </FilterResults>
     </div>
+    </FilterScope>
   );
 }
 

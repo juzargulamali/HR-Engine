@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { momentDateText } from "@/lib/format/business-date";
 import { notFound } from "next/navigation";
 import {
   canActivatePolicy,
@@ -161,7 +162,7 @@ export default async function PolicyDetailPage({ params }: { params: Promise<{ i
                 <CardTitle>Activation record</CardTitle>
               </CardHeader>
               <CardContent className="text-sm text-muted-foreground">
-                Activated {String(policy.activation_record.activated_at ?? "").slice(0, 10)} with a controlled effective date of{" "}
+                Activated {momentDateText(String(policy.activation_record.activated_at ?? ""), countryTz)} with a controlled effective date of{" "}
                 {String(policy.activation_record.effective_from ?? "")}
                 {policy.activation_record.supersedes_version_no
                   ? `; version ${policy.activation_record.supersedes_version_no} ended on ${policy.activation_record.supersedes_ended_on}.`

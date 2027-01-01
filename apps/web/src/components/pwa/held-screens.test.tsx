@@ -58,13 +58,13 @@ describe.each(screens)("$name: a save lost after it was sent", (s) => {
     fireEvent.click(trigger());
     await waitFor(() => expect(getWriteState().held).toBe(true));
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    expect(trigger().hasAttribute("disabled")).toBe(true);
+    await waitFor(() => expect(trigger().hasAttribute("disabled")).toBe(true)); // the button settles back to its own label, still off
     // read 1 is applied: the layout is drawn (it echoes the read), but the screen's own data failed
     rerender(tree(sent[0]!, false));
-    await waitFor(() => expect(screen.getByTestId("reconcile-notice").textContent).toMatch(/could not be re-read/));
+    await waitFor(() => expect(screen.getByTestId("reconcile-notice").textContent).toMatch(/couldn’t check whether/));
     expect(getWriteState().held).toBe(true);
     expect(screen.queryByTestId("reconciled-notice")).toBeNull();
-    expect(document.body.textContent).not.toMatch(/now shows what is recorded/);
+    expect(document.body.textContent).not.toMatch(/now shows what is saved|You’re clocked|clocked in\./);
     expect(document.body.textContent).toMatch(/Could not load/);
     // a simple recheck; the data loads this time and is on display
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
@@ -72,7 +72,9 @@ describe.each(screens)("$name: a save lost after it was sent", (s) => {
     expect(getWriteState().held).toBe(true); // asked for, not applied
     rerender(tree(sent[1]!, true));
     await waitFor(() => expect(getWriteState().held).toBe(false));
-    expect(screen.getByTestId("reconciled-notice").textContent).toMatch(/now shows what is recorded/);
+    // The screen was replaced by its own "could not load" meanwhile, so it no longer holds the save: the page-wide notice says it, and only it does.
+    expect(screen.getByTestId("reconciled-notice").textContent).toMatch(/now shows what is saved/);
+    expect(document.body.textContent!.match(/couldn’t confirm/g)).toHaveLength(1);
     await waitFor(() => expect(trigger().hasAttribute("disabled")).toBe(false)); // retry is available only now
     expect(network).toHaveBeenCalledTimes(1); // one save was ever sent; nothing was re-sent or queued
   });

@@ -1,6 +1,8 @@
+import { FilterForm, FilterResults, FilterScope } from "@/components/workspace/filter-form";
+import { LinkPending } from "@/components/workspace/link-pending";
 import { InfoHint } from "@/components/ui/info-hint";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { addDays, groupByDay, monthGrid, startOfWeek, type CalendarEntry } from "@enginious-hr/domain";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -34,24 +36,32 @@ function hrefFor(p: CalendarProps, over: Partial<{ view: CalendarView; date: str
   return calendarHref(p.basePath, { ...p.keep, view: over.view ?? p.params.view, date: over.date ?? p.params.date, tz: p.params.tz === "Asia/Dubai" ? null : p.params.tz, kind: p.params.kinds });
 }
 
+/** What the closed filter line says: the chosen kinds (or everything) and, where it can be chosen, the zone. */
+function chosenWords(p: CalendarProps): string {
+  const kinds = (p.kindOptions ?? []).filter((k) => p.params.kinds.includes(k.id)).map((k) => k.label);
+  return [p.kindOptions?.length ? (kinds.length ? kinds.join(", ") : "everything") : null, p.timeZoneSelect ? p.params.tz.split("/").pop()!.replace(/_/g, " ") : null].filter(Boolean).join(" · ");
+}
+
 /** View switcher, previous / next / today as plain links, a viewing-zone selector and kind filters as plain GET forms (no JavaScript needed). */
 export function CalendarToolbar(p: CalendarProps) {
   const { prev, next } = neighbourDates(p.params.view, p.params.date);
-  const link = "inline-flex h-8 items-center justify-center rounded-md border border-input px-3 text-sm font-medium hover:bg-secondary/70";
+  const link = "relative inline-flex h-8 items-center justify-center rounded-md border border-input px-3 text-sm font-medium hover:bg-secondary/70";
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="Calendar view" data-testid="calendar-view-switch" className="inline-flex overflow-hidden rounded-md border border-input">
+        <div role="group" aria-label="Calendar view" data-testid="calendar-view-switch" className="inline-flex overflow-hidden rounded-md border border-input max-md:flex max-md:w-full">
           {CALENDAR_VIEWS.map((v) => (
             <Link key={v} href={hrefFor(p, { view: v })} aria-current={p.params.view === v ? "true" : undefined}
-              className={cn("px-3 py-1.5 text-sm font-medium", p.params.view === v ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/60")}>
-              {VIEW_LABELS[v]}
+              className={cn("relative px-3 py-1.5 text-sm font-medium max-md:flex max-md:min-h-11 max-md:flex-1 max-md:items-center max-md:justify-center", p.params.view === v ? "bg-accent font-semibold text-accent-foreground" : "text-muted-foreground hover:bg-secondary/60")}>
+              {VIEW_LABELS[v]}<LinkPending />
             </Link>
           ))}
         </div>
-        <Link href={hrefFor(p, { date: prev })} aria-label="Previous period" className={link}><ChevronLeft className="h-4 w-4" aria-hidden /></Link>
-        <Link href={hrefFor(p, { date: p.today })} className={link}>Today</Link>
-        <Link href={hrefFor(p, { date: next })} aria-label="Next period" className={link}><ChevronRight className="h-4 w-4" aria-hidden /></Link>
+        <div className="inline-flex gap-2">
+          <Link href={hrefFor(p, { date: prev })} aria-label="Previous period" className={link}><ChevronLeft className="h-4 w-4" aria-hidden /><LinkPending /></Link>
+          <Link href={hrefFor(p, { date: p.today })} className={link}>Today<LinkPending /></Link>
+          <Link href={hrefFor(p, { date: next })} aria-label="Next period" className={link}><ChevronRight className="h-4 w-4" aria-hidden /><LinkPending /></Link>
+        </div>
         <h2 className="ml-1 text-base font-semibold" aria-live="polite">{rangeTitle(p.params.view, p.params.date)}</h2>
         <InfoHint label="dates and time zones">
           <p>Deadlines are plain dates and never move with a time zone. Timed events show the site&apos;s own time first{p.timeZoneSelect ? `, and your chosen zone (${p.params.tz.replace(/_/g, " ")}) when it differs` : ""}.</p>
@@ -59,30 +69,37 @@ export function CalendarToolbar(p: CalendarProps) {
         </InfoHint>
       </div>
       {p.timeZoneSelect || (p.kindOptions && p.kindOptions.length > 0) ? (
-        <form method="get" action={p.basePath} className="flex flex-wrap items-end gap-3">
+        <div>
+        {/* Phone: one line that says what is chosen and opens the choices; no script. From tablet width the choices are simply shown. */}
+        <input type="checkbox" id="calendar-filters" className="peer sr-only md:hidden" />
+        <label htmlFor="calendar-filters" className="flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-md border border-input px-3 text-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring md:hidden">
+          <span>Filters: <span className="font-semibold">{chosenWords(p)}</span></span><ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
+        </label>
+        <FilterForm values={{ tz: p.params.tz, kind: p.params.kinds }} action={p.basePath} className="flex flex-wrap items-end gap-3 max-md:mt-3 max-md:hidden max-md:peer-checked:flex">
           {Object.entries(p.keep ?? {}).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
           <input type="hidden" name="view" value={p.params.view} />
           <input type="hidden" name="date" value={p.params.date} />
           {p.timeZoneSelect ? (
             <label className="space-y-1 text-sm">
               <span className="block font-medium">Show times in</span>
-              <Select name="tz" defaultValue={p.params.tz} className="w-56">
+              <Select name="tz" defaultValue={p.params.tz} className="w-56 max-md:w-44">
                 {[...new Set([p.params.tz, ...COMMON_TIME_ZONES])].map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
               </Select>
             </label>
           ) : null}
           {p.kindOptions && p.kindOptions.length > 0 ? (
-            <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <legend className="mb-1 text-sm font-medium">Show only</legend>
+            <fieldset className="flex flex-wrap items-center gap-2 max-md:w-full">
+              <legend className="mb-1.5 text-sm font-medium">Show only{p.params.kinds.length > 0 ? ` (${p.kindOptions.filter((k) => p.params.kinds.includes(k.id)).length} selected)` : ""}</legend>
               {p.kindOptions.map((k) => (
-                <label key={k.id} className="flex items-center gap-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm">
+                <label key={k.id} className="flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-input px-3 text-sm in-[.os-signature]:pointer-coarse:min-h-[40px] has-[:checked]:border-accent has-[:checked]:bg-accent has-[:checked]:font-semibold has-[:checked]:text-accent-foreground">
                   <input type="checkbox" name="kind" value={k.id} defaultChecked={p.params.kinds.includes(k.id)} /> {k.label}
                 </label>
               ))}
             </fieldset>
           ) : null}
           <Button type="submit" variant="outline" size="sm">Apply</Button>
-        </form>
+        </FilterForm>
+        </div>
       ) : null}
     </div>
   );
@@ -176,7 +193,7 @@ function WeekGrid(p: CalendarProps) {
       {Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((day) => {
         const items = byDay.get(day) ?? [];
         return (
-          <li key={day} className="min-w-0 rounded-lg border border-border bg-card p-2">
+          <li key={day} className={cn("min-w-0 rounded-lg border border-border bg-card p-2", items.length === 0 && "max-md:flex max-md:items-baseline max-md:justify-between max-md:gap-3 max-md:py-1.5 max-md:[&>h3]:mb-0")}>
             <h3 className="mb-1.5 text-sm font-semibold">{WEEKDAYS[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7]} {Number(day.slice(8))}{day === p.today ? <span className="ml-1.5 text-os-ui font-normal text-muted-foreground">(today)</span> : null}</h3>
             {items.length === 0 ? <p className="text-sm text-muted-foreground">Nothing</p> : (
               <ul className="space-y-2">{items.map((e) => <li key={`${e.id}-${day}`}><EntryLine e={e} viewTz={p.params.tz} showProject={p.showProject} /></li>)}</ul>
@@ -192,8 +209,10 @@ function WeekGrid(p: CalendarProps) {
 export function CalendarShell(p: CalendarProps & { emptyText: string }) {
   const { from, to } = visibleRange(p.params.view, p.params.date);
   return (
+    <FilterScope>
     <div className="space-y-4">
       <CalendarToolbar {...p} />
+      <FilterResults of={JSON.stringify([p.keep, p.params])} className="space-y-4">
       {p.params.view === "month" ? (
         <>
           <MonthGrid {...p} />
@@ -204,7 +223,9 @@ export function CalendarShell(p: CalendarProps & { emptyText: string }) {
       ) : (
         <AgendaView entries={p.entries} from={from} to={to} viewTz={p.params.tz} showProject={p.showProject} today={p.today} emptyText={p.emptyText} />
       )}
+      </FilterResults>
     </div>
+    </FilterScope>
   );
 }
 

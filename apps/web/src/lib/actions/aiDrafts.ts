@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { postLeaveLedgerAdjustment } from "./ledgerAdjustments";
+import { plainMessage } from "@/lib/messages/plain";
 
 interface AdjustBalancePayload {
   employee_id: string;
@@ -73,7 +74,7 @@ export async function authorizeAiDraft(draftId: string): Promise<{ error: string
   }
 
   const { error } = await supabase.from("ai_drafts").update({ reference_id: referenceId }).eq("id", draftId);
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath("/ai-suggestions");
   return { error: null, notice: "Sent to a second HR Admin for review. Nothing has been posted: the balance changes only when a different HR Admin approves it on the employee's Leave tab." };

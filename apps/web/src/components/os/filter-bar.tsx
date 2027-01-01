@@ -18,7 +18,7 @@ export function OsFilterBar({ search, filters, clearHref, resetKeys, children }:
   const pathname = usePathname();
   const sp = useSearchParams();
   const panelId = useId();
-  const [, start] = useTransition();
+  const [pending, start] = useTransition();
   const [text, setText] = useState(search.value);
   const [seen, setSeen] = useState(search.value);
   const [open, setOpen] = useState(false);
@@ -65,6 +65,7 @@ export function OsFilterBar({ search, filters, clearHref, resetKeys, children }:
           <ListFilter className="h-4 w-4" aria-hidden /> Filters
           {active.length > 0 ? <span className="rounded-full bg-primary px-1.5 text-os-fine font-bold leading-5 text-primary-foreground" aria-label={`${active.length} in use`}>{active.length}</span> : null}
         </button>
+        <span role="status" className="self-center text-sm text-muted-foreground" data-testid="filter-pending">{pending ? "Updating…" : ""}</span>
       </div>
 
       {open ? (

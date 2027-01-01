@@ -2,6 +2,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import type { ActionState } from "@/lib/actions/companies";
 import { isNotInstalled } from "@/lib/projects/errors";
+import { plainMessage } from "@/lib/messages/plain";
 
 /** Shared by every Inventory server action: form parsing helpers, plain-English failures, revalidation. */
 export type InvActionState = ActionState & { id?: string; code?: string; replayed?: boolean; detail?: Record<string, unknown> };
@@ -22,7 +23,7 @@ export function friendlyInventoryError(message: string): string {
   if (/violates check constraint|violates foreign key|invalid input syntax/i.test(message)) return "One of the values is not allowed. Check the form and try again.";
   if (/duplicate key/i.test(message)) return "That already exists.";
   if (/could not find the (table|function)|schema cache|does not exist/i.test(message)) return "Inventory is not installed in this environment yet.";
-  return message;
+  return plainMessage(message);
 }
 
 export const fail = (message: string): InvActionState => ({ error: friendlyInventoryError(message) });

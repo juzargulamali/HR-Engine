@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/sales", useRouter: () =
 vi.mock("next/image", () => ({ default: (p: { alt: string }) => <span data-testid="img" aria-label={p.alt} /> }));
 vi.mock("./command-palette", () => ({ CommandPalette: () => <button type="button">Search</button> }));
 vi.mock("./user-menu", () => ({ UserMenu: () => null }));
-vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: ({ className }: { className?: string }) => <button type="button" className={className}>Theme</button> }));
+vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: ({ className }: { className?: string }) => <button type="button" className={className}>Theme</button>, ThemeSwitch: () => <div role="group" aria-label="Appearance" /> }));
 import { ShellChrome } from "./shell-chrome";
 
 afterEach(cleanup);
@@ -22,7 +22,7 @@ describe("shell header at 320 px", () => {
     expect(logo.className).toMatch(/max-\[359px\]:hidden/);
     expect(screen.getByRole("link", { name: "My Day" })).toBeTruthy();                                       // the bottom bar still reaches My Day
     expect(screen.getByRole("button", { name: "Open menu" }).className).toMatch(/pointer-coarse:min-h-\[40px\]!/);
-    expect(screen.getByRole("button", { name: "Theme" }).className).toMatch(/pointer-coarse:min-w-\[40px\]!/);
+    expect(screen.getByRole("button", { name: "Display and wallpaper" }).className).toMatch(/pointer-coarse:min-w-\[40px\]!/);
     expect(header.className).not.toMatch(/overflow-(hidden|x-hidden|clip)/);
     expect(header.innerHTML).not.toMatch(/overflow-(hidden|x-hidden|clip)/);
   });

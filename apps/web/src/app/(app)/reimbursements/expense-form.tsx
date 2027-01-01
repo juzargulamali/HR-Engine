@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { getWriteState, lostSave, useLostSave, type LostSave } from "@/lib/pwa/write-tracker";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { findColleague, jobsOn, prepareExpenseReceipt, routePreview, saveExpense, type ExpenseInput } from "@/lib/actions/expenses";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
@@ -40,6 +41,9 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
   const [next, setNext] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An attachment cut off on its way up is this form's own loss: the message here is the one status, unless the page-wide check could not complete.
+  const [lostUpload, setLostUpload] = useState<LostSave | null>(null);
+  useLostSave(lostUpload, (phase) => phase !== "elsewhere");
   const [duplicate, setDuplicate] = useState(false);
   // the saved expense no longer matches this screen: what was typed stays, and the saved one opens beside it
   const [conflict, setConflict] = useState<string | null>(null);
@@ -101,15 +105,17 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
     const hold = (claimId: string | null) => { if (!initial) setHeld((h) => ({ claimId: claimId ?? h?.claimId ?? null, name: h?.name ?? sentFor })); };
     const data = new FormData(event.currentTarget);
     const text = (n: string) => String(data.get(n) ?? "").trim();
-    setBusy(true); setError(null); setDone(null);
+    setBusy(true); setError(null); setDone(null); setLostUpload(null);
     keys.current.clientKey ||= crypto.randomUUID();
     keys.current.submissionId ||= crypto.randomUUID();
     let receipt: ExpenseInput["receipt"] = null;
     const file = fileRef.current?.files?.[0] ?? null;
     if (file && keys.current.uploaded !== `${file.name}:${file.size}`) {
       let evidence = { attemptId: "" as string | null, sha256: "" };
+      const before = getWriteState().holdId;
       const problem = await uploadChosenFile(file, (declared) => prepareExpenseReceipt({ submissionId: keys.current.submissionId, ...declared }), () => { keys.current.submissionId = crypto.randomUUID(); }, (e) => { evidence = e; }, "Submit");
-      if (problem) { setError(problem); setBusy(false); return; }
+      // The file goes up before anything is saved, so what happened to the expense is known: a draft already saved, or nothing yet. An unanswered earlier save says neither.
+      if (problem) { if (getWriteState().holdId > before) setLostUpload(lostSave("your file", before)); setError(`${problem}${keys.current.claimId ? " Your saved draft is unchanged." : held ? "" : " Your expense hasn’t been saved yet."}`); setBusy(false); return; }
       receipt = { submissionId: keys.current.submissionId, name: file.name, type: file.type, size: file.size, attemptId: evidence.attemptId ?? "", sha256: evidence.sha256 };
     }
     let result;
@@ -237,7 +243,7 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
           </Alert>
         ) : held ? (
           <Alert data-testid="expense-held">
-            <p>{held.claimId ? <>Saved as a draft for <strong>{held.name}</strong>. It stays theirs.</> : <>This may have been saved for <strong>{held.name}</strong>. Submit finishes it for them, or check My expenses.</>}</p>
+            <p>{held.claimId ? (held.name === "yourself" ? "Your draft is saved." : <>Saved as a draft for <strong>{held.name}</strong>. It stays theirs.</>) : <>This may have been saved for <strong>{held.name}</strong>. Submit finishes it for them, or check My expenses.</>}</p>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {held.claimId ? <Link href={`/reimbursements/${held.claimId}`} className="inline-flex min-h-[40px] items-center font-medium underline">Open the saved draft</Link> : null}
               <Button type="button" variant="outline" className="min-h-[40px]" disabled={busy} onClick={() => { newEntry(); setError(null); setDuplicate(false); }}>Start a separate entry</Button>

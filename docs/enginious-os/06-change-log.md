@@ -8,6 +8,29 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-01 (Attendance reasons stay with the right employee) | draft pull request | no migration
+* The manual daily register could send one person's reason for another whose reason was left empty. Each entry now has its own reason box, sharing happens only by an explicit button over the named empty entries, and a save is refused whole while any sent row lacks its own reason (`modules/signature-design.md` section 15.3).
+* **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.
+
+### 2026-12-31 (Signature six-item closure) | draft pull request | no migration
+* Unsaved manual register rows and an unsent early return are kept, in memory only, through filter changes. A lost work mode switch is answered only from the shift it was sent from. Two People & HR walkthrough steps follow the approvals the app requires; client search proven in a local browser (`modules/signature-design.md` section 15.3).
+* Found, not fixed: a title-and-pay change can be approved from the screen only by a person holding both HR Admin and Finance.
+* **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.
+
+### 2026-12-31 (Signature final fixes and loading speed) | draft pull request | no migration
+* Hide figures covers every payroll amount and typed note, and nothing is recorded or approved while hidden. A lost work mode switch is confirmed only from the recorded entry. Attendance, Leave, Calendar and client-search filters update without reloading the page. Two JARVIS topics corrected (`modules/signature-design.md` section 15.2).
+* **Status:** proposed as a draft; not merged, not deployed, no hosted database involved.
+
+### 2026-12-31 (Signature correction pass) | local, not published | no migration
+* One data set for the Approvals header, Review next and empty state; one recovery status for an unanswered save; plain employee wording with business-zone dates; My Day, profile, calendar and payroll layout; net per currency with Hide figures (`modules/signature-design.md` section 15.1).
+* **Status:** local commits only; not pushed, CI not run, not deployed, no hosted database involved.
+
+### 2026-12-31 (Signature upgrade and clear employee messages) | local, not published | no migration
+* The approved Studio design is carried into the app: Crystal and Obsidian, floating frame, local wallpaper, My Day order, Approvals views, profile header, payroll run steps and a Week-first calendar (`modules/signature-design.md` section 15).
+* Database and service wording no longer reaches staff screens (`lib/messages/plain.ts`); clocking confirms once with the recorded time; a lost answer says it could not be confirmed; a shift still open from an earlier day is named.
+* Also fixed on the way: the Project calendar showed raw database errors; notice dates and payroll history showed raw timestamps.
+* **Status:** local commits only; not pushed, CI not run, not deployed, no hosted database involved.
+
 ### 2026-12-31 (Round B: a stranded delegated expense can be resolved) | local, not published | rows 117 to 119 changed before any installation
 * A delegated expense waiting for confirmation, whose date a corrected last day put outside employment, offered only **Record confirmation**, which always failed, and nobody could return or withdraw it once both the payer and whoever entered it were gone. Independent Finance of the company now sees **Resolve expense** and can reject it with a reason through the ordinary audited rejection. It is offered only while every condition holds, and rechecked when pressed (EXP-34).
 * **Status:** local commit; not pushed, CI not run, applied to no hosted database.

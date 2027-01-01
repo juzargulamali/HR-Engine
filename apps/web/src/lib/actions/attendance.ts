@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 /**
  * Deletes/corrects a single day's attendance record — recording it now
@@ -27,7 +28,7 @@ export async function deleteAttendanceRecord(recordId: string, employeeId: strin
   const { data, error } = await supabase.rpc("hr_remove_attendance_reviewed", { p_record_id: recordId, p_reason: reason });
   revalidatePath(`/employees/${employeeId}`);
   revalidatePath("/attendance");
-  return { error: error?.message ?? null, held: data === "held" };
+  return { error: error ? plainMessage(error.message) : null, held: data === "held" };
 }
 
 const bulkRowSchema = z.object({
@@ -91,7 +92,7 @@ export async function bulkRecordAttendance(input: {
     })),
   });
   // 23514 is this function's own sentence about the missing or over-long reason; anything else gets the plain line.
-  if (error) return { error: error.code === "23514" && /reason/i.test(error.message) ? error.message : "Could not save attendance. Nothing was changed. Please try again.", creditedCount: 0, needsPolicyReviewCount: 0 };
+  if (error) return { error: error.code === "23514" && /reason/i.test(error.message) ? plainMessage(error.message) : "Could not save attendance. Nothing was changed. Please try again.", creditedCount: 0, needsPolicyReviewCount: 0 };
 
   revalidatePath("/attendance");
   // 'credited' now means "a recovery credit request was submitted for
@@ -139,7 +140,7 @@ export async function recordOvernightRecoveryCredit(
     p_completed_normal_scheduled_day: d.completedNormalScheduledDay ?? false,
     p_active_hours_after_midnight: d.activeHoursAfterMidnight,
   });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath(`/employees/${d.employeeId}`);
   const credited = data?.[0]?.credited ?? false;

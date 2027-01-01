@@ -117,7 +117,7 @@ export async function createEmployee(_prev: CreateEmployeeState, formData: FormD
   if (employeeError) {
     if (employeeError.code === "23505") {
       // The same form was sent again: open what the first send made, and write nothing more.
-      if (/employees_pkey/.test(employeeError.message ?? "")) {
+      if (/employees_pkey/.test((employeeError?.message ?? ""))) {
         const { data: existing } = await supabase.from("employees").select("id").eq("id", d.employeeId).maybeSingle();
         if (existing) redirect(`/employees/${existing.id}`);
         return { error: "This employee was already created, but you cannot open the record. Ask an HR Admin of the company." };

@@ -1,3 +1,4 @@
+import { FilterForm, FilterLink, FilterResults, FilterScope } from "@/components/workspace/filter-form";
 import Link from "next/link";
 import { OsBadge } from "@/components/os/pills";
 import { Building2, ChevronLeft, ChevronRight } from "lucide-react";
@@ -106,6 +107,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
   ) : null;
 
   return (
+    <FilterScope>
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -136,7 +138,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
           Showing <span className="font-medium">{selected.name}</span> only. <Link href={address({})} className="underline underline-offset-2">Show {filtering ? "the search results" : "all organisations"}</Link>
         </p>
       ) : (
-        <form method="get" role="search" aria-label="Search clients" className="flex flex-wrap items-end gap-3">
+        <FilterForm values={{ q, kind }} role="search" aria-label="Search clients" className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1 basis-64 space-y-1.5">
             <label htmlFor="clients-q" className="text-sm font-medium leading-none">Search everything</label>
             <Input id="clients-q" name="q" type="search" defaultValue={q} placeholder="Organisation, place, note, contact, email or phone" />
@@ -151,10 +153,11 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
             </Select>
           </div>
           <Button type="submit" variant="secondary">Search</Button>
-          {filtering ? <Link href="/sales/clients" className={cn(buttonVariants({ variant: "ghost" }))}>Clear</Link> : null}
-        </form>
+          {filtering ? <FilterLink href="/sales/clients" className={cn(buttonVariants({ variant: "ghost" }))}>Clear</FilterLink> : null}
+        </FilterForm>
       )}
 
+      <FilterResults of={`${q}|${kind}|${selected?.id ?? ""}`} className="space-y-6">
       {organisations.length === 0 && looseContacts.length === 0 ? (
         <EmptyState
           icon={Building2}
@@ -226,6 +229,8 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
           </CardContent>
         </Card>
       ) : null}
+      </FilterResults>
     </div>
+    </FilterScope>
   );
 }

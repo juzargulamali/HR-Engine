@@ -284,7 +284,7 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
                     <TableCell data-label="Status"><ProjectStatusBadge status={p.status} /></TableCell>
                     <TableCell data-label="Key dates" className="min-w-[7rem] text-sm">{dateRangeText(p.start_date, p.end_date)}</TableCell>
                     {showMilestone ? (
-                      <TableCell data-label="Next milestone" className="min-w-[8rem] text-sm">
+                      <TableCell data-label="Next milestone" className={cn("min-w-[8rem] text-sm", details && !milestoneError && !next && "max-md:hidden!")}>
                         {!details ? <span className="text-muted-foreground">Members only</span> : milestoneError ? <span className="text-muted-foreground">Not available</span> : next ? <>{next.title}<span className="block text-muted-foreground">{formatDate(next.due)}</span></> : <span className="text-muted-foreground">None dated</span>}
                       </TableCell>
                     ) : null}

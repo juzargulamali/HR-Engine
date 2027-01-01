@@ -188,7 +188,7 @@ export async function EmploymentSection({
         </Card>
       ) : null}
 
-      {payChanges ? <PayChangeApprovalsCard load={payChanges} showEmployee={false} retryHref={here} /> : null}
+      {payChanges ? <PayChangeApprovalsCard load={payChanges} showEmployee={false} retryHref={here} timeZone={resolveCountryTimeZone(country)} /> : null}
 
       {formVisible ? (
         <Card id="change-employment">

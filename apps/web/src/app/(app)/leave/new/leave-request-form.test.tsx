@@ -141,6 +141,17 @@ describe("before the request is sent", () => {
 });
 
 describe("after a refused submit", () => {
+  it("a refusal the preview already gave is not written out a second time", async () => {
+    const why = "These days cannot be counted yet.";
+    previewAction.mockResolvedValue({ error: why, preview: null });
+    submitAction.mockResolvedValue({ error: `${why} Nothing was sent.` });
+    const { container } = renderForm();
+    pick("2027-03-01", "2027-03-05");
+    await waitFor(() => expect(T("leave-preview-failed").textContent).toContain(why));
+    await act(async () => { fireEvent.submit(container.querySelector("form")!); });
+    await waitFor(() => expect(T("leave-submit-error").textContent).toBe("Nothing was sent, for the reason above. What you entered is still here."));
+  });
+
   it("the refusal is shown and everything the person typed is still on the form", async () => {
     submitAction.mockResolvedValue({ error: "You already have a leave request that overlaps these dates." });
     const { container } = renderForm();

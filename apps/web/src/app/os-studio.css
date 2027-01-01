@@ -1,0 +1,151 @@
+/*
+ * ENGINIOUS Signature: the locked 29 December design ("Signature Studio") applied to the real signed-in application.
+ * Crystal is the light theme, Obsidian the dark one; one layout for both. Everything is keyed on the signed-in shell (.os-signature), so sign-in pages,
+ * /tv, print and generated documents keep their own look. Loaded last: it refines os-signature.css and the module files.
+ */
+
+html:has(.os-signature) {
+  --os-glass-a: 0.82;
+  --os-dur-btn: 160ms;
+}
+
+/* ------------------------------------------------------------------ type */
+.os-signature { font-family: var(--font-inter), system-ui, sans-serif; letter-spacing: -0.006em; }
+.os-signature .font-heading, .os-signature h1, .os-signature h2, .os-signature h3 { font-family: var(--font-inter), system-ui, sans-serif; letter-spacing: -0.035em; }
+html:not([data-theme="light"]) .os-signature :is(h1, h2, h3, .font-heading) { font-family: var(--font-space), var(--font-inter), system-ui, sans-serif; }
+.os-caps { font-size: max(12px, 0.75rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: hsl(var(--muted-foreground)); }
+
+/* ------------------------------------------------------------------ the wall (Glass, the default), Solid, and the local photo */
+html[data-theme="light"]:has(.os-signature) body::before {
+  background: radial-gradient(ellipse at 85% 5%, #c4dcff 0, transparent 54%), radial-gradient(ellipse at 13% 95%, #bcf0ee 0, transparent 49%), linear-gradient(130deg, #ddf3f9, #edf6ff 52%, #e1e6ff);
+}
+html:not([data-theme="light"]):has(.os-signature) body::before {
+  background: radial-gradient(ellipse at 67% -14%, #153b48 0, transparent 56%), radial-gradient(ellipse at 0 106%, #0c2e33, transparent 46%), #090f14;
+}
+html:has(.os-signature) body { isolation: isolate; }
+.os-paper { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; contain: strict; }
+.os-paper[hidden] { display: none; }
+.os-paper > canvas { position: absolute; inset: var(--os-edge-bleed, -42px); width: calc(100% - 2 * var(--os-edge-bleed, -42px)); height: calc(100% - 2 * var(--os-edge-bleed, -42px)); object-fit: cover; filter: blur(var(--os-frost, 16px)) saturate(1.12); }
+.os-paper::after { content: ""; position: absolute; inset: 0; background: #e1f8fd; opacity: var(--os-veil, 0.34); }
+html:not([data-theme="light"]) .os-paper::after { background: #02111a; }
+
+html[data-os-surface="solid"]:has(.os-signature) { --os-glass-a: 1; }
+html[data-os-surface="solid"]:has(.os-signature) body::before { background: hsl(var(--background)); }
+/* A photograph behind everything: surfaces get denser so words stay readable on bright, dark and busy pictures. */
+html[data-os-surface="photo"]:has(.os-signature) { --os-glass-a: 0.88; }
+@media (prefers-reduced-transparency: reduce) { html:has(.os-signature) { --os-glass-a: 1 !important; } .os-signature :is(.os-sidebar, .os-bottomnav) { backdrop-filter: none !important; } }
+@media (forced-colors: active) { .os-paper { display: none; } }
+
+/* ------------------------------------------------------------------ shell: floating rail, header, open canvas */
+@media (min-width: 64rem) {
+  .os-signature .os-sidebar { background: hsl(var(--chrome) / var(--os-glass-a)); border-color: hsl(var(--os-rim)); border-radius: 26px; backdrop-filter: blur(30px) saturate(140%); }
+  /* The header stays on screen while the page scrolls under it, so it keeps a soft backing: without it the text behind shows through the title and search. */
+  .os-signature .os-topbar { background: linear-gradient(to bottom, hsl(var(--background) / 0.94) 68%, hsl(var(--background) / 0)); backdrop-filter: blur(14px); padding-inline: var(--os-page-pad); }
+  .os-signature .os-main { padding: 0 var(--os-page-pad) 40px; }
+  .os-signature .os-workspace { max-width: 1490px; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; min-height: 0; }
+  .os-signature .os-main:has([data-os-wide]) .os-workspace { max-width: 1490px; }
+  /* Words that sit straight on a photograph get a backing; My Day is made of cards already. */
+  html[data-os-surface="photo"] .os-signature .os-workspace:not(:has(.os-myday)) { background: hsl(var(--background) / 0.86); border: 1px solid hsl(var(--os-rim)); border-radius: var(--os-r-panel); padding: 18px; }
+}
+html:has(.os-signature) { --os-page-pad: clamp(20px, 2.25vw, 44px); }
+html:not([data-theme="light"]):has(.os-signature) { --os-rim: 200 45% 85% / 0.14; --os-shadow: 0 10px 28px #010c1330, inset 0 1px 0 #9bdcec0d; }
+html[data-theme="light"]:has(.os-signature) { --os-rim: 0 0% 100% / 0.93; --os-shadow: 0 12px 32px #1d5d6c0b, 0 2px 5px #1d5d6c0b, inset 0 1px 0 #fff; }
+@media (max-width: 1220px) { html:has(.os-signature) { --os-page-pad: 18px; } }
+@media (max-width: 63.99rem) {
+  .os-signature .os-topbar { background: hsl(var(--background) / 0.9); border-bottom: 0; backdrop-filter: blur(18px); }
+  .os-signature .os-bottomnav { background: hsl(var(--chrome) / 0.96); }
+  .os-signature .os-main { padding-inline: 18px; padding-top: 4px; }
+  html[data-os-surface="photo"] .os-signature .os-workspace:not(:has(.os-myday)) { background: hsl(var(--background) / 0.86); border-radius: var(--os-r-card); padding: 10px; }
+}
+@media (max-width: 640px) {
+  .os-signature .os-main { padding-inline: 12px; }
+}
+
+.os-signature .os-page-title { font-size: 1.3rem; font-weight: 700; letter-spacing: -0.035em; color: hsl(var(--foreground)); }
+.os-signature .os-page-title span { color: inherit; }
+.os-signature .os-page-title span:not(:last-child):not(:first-child) { opacity: 0.5; }
+
+.os-signature .os-nav-link { border-radius: var(--os-r-ctl); font-size: 0.9rem; letter-spacing: -0.015em; min-height: 43px; }
+html[data-theme="light"] .os-signature .os-nav-link[data-active="true"] { background: linear-gradient(110deg, #045967, #058192); color: #fff; box-shadow: 0 6px 16px #136e8028; }
+html:not([data-theme="light"]) .os-signature .os-nav-link[data-active="true"] { background: hsl(var(--sel)); color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px #5cdbce3d; }
+html:not([data-theme="light"]) .os-signature .os-nav-link[data-active="true"] .os-nav-badge { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+
+/* Top-bar controls */
+.os-signature .os-top-ctl { min-height: 39px; min-width: 39px; background: hsl(var(--card) / var(--os-glass-a)); border-color: hsl(var(--os-rim)); box-shadow: var(--os-shadow); }
+.os-signature .os-top-ctl:hover { border-color: hsl(var(--primary)); background: hsl(var(--card)); }
+.os-signature .os-top-search { border-radius: 14px; min-height: 40px; }
+
+/* ------------------------------------------------------------------ buttons, switches, focus */
+.os-signature button:not(:disabled), .os-signature a.os-press, .os-signature .os-btn { transition-duration: var(--os-dur-btn); }
+.os-signature button:not(:disabled):active:not([role="menuitem"]):not([role="tab"]) { transform: scale(0.98); }
+
+.os-switches { display: inline-flex; align-items: center; gap: 2px; padding: 4px; border-radius: 15px; border: 1px solid hsl(var(--os-rim, var(--border))); background: hsl(var(--secondary) / var(--os-glass-a, 1)); }
+.os-switch { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 11px; font-size: max(12px, 0.8125rem); color: hsl(var(--muted-foreground)); white-space: nowrap; transition: background-color var(--os-dur-btn, 160ms), color var(--os-dur-btn, 160ms), box-shadow var(--os-dur-btn, 160ms); }
+.os-switch:hover:not(:disabled) { color: hsl(var(--foreground)); }
+.os-switch[aria-pressed="true"] { background: hsl(var(--card)); color: hsl(var(--foreground)); font-weight: 700; box-shadow: 0 1px 5px #0016262b; }
+html:not([data-theme="light"]) .os-switch[aria-pressed="true"] { background: #29373f; }
+.os-swatch { width: 14px; height: 14px; border-radius: 5px; flex: none; box-shadow: inset 0 0 0 1px #8882; }
+.os-swatch-crystal { background: linear-gradient(145deg, #c4f6fd 18%, #429eed 58%, #1a72a2); }
+.os-swatch-obsidian { background: linear-gradient(135deg, #051117 26%, #22baa9 55%, #111c2e 69%); }
+@media (pointer: coarse) { .os-signature .os-switch { min-height: 40px; } }
+@media (max-width: 640px) { .os-signature .os-topbar .os-switch { padding: 0 8px; gap: 5px; } }
+@media (max-width: 395px) { .os-signature .os-topbar .os-swatch { display: none; } }
+
+.os-picker { border: 1px dashed hsl(var(--primary) / 0.45); border-radius: 16px; min-height: 69px; padding: 7px 12px 7px 7px; background: hsl(var(--secondary) / 0.6); }
+.os-picker-over { background: hsl(var(--sel)); border-color: hsl(var(--primary)); }
+.os-range { accent-color: hsl(var(--primary)); touch-action: pan-y; }
+@media (max-width: 960px) { .os-density-choice { display: none; } }
+
+/* ------------------------------------------------------------------ surfaces: one card for the whole application */
+.os-signature .os-v2 .os-surface, .os-signature .os-v2 .os-card, .os-signature .os-surface, .os-signature .os-card,
+html:not([data-theme="light"]) .os-signature .os-surface, html:not([data-theme="light"]) .os-signature .os-card,
+html[data-theme="light"] .os-signature .os-surface, html[data-theme="light"] .os-signature .os-card {
+  background: hsl(var(--card) / var(--os-glass-a)); border: 1px solid hsl(var(--os-rim)); border-radius: var(--os-r-card); box-shadow: var(--os-shadow);
+}
+.os-signature dialog { border-radius: 24px; background: hsl(var(--card)); border-color: hsl(var(--os-rim)); }
+.os-signature dialog::backdrop { background: #04192566; backdrop-filter: blur(7px); }
+.os-signature :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) { border-radius: 12px; }
+.os-signature :is(.rounded-md, .rounded-lg):is(button, a) { border-radius: var(--os-r-ctl); }
+
+/* Compact spacing: desktop only, the person's own choice. Text size is untouched. */
+@media (min-width: 961px) {
+  html[data-os-density="compact"]:has(.os-signature) { --os-r-card: 17px; --os-header-h: 68px; }
+  html[data-os-density="compact"] .os-signature .os-workspace :is(.p-4, .sm\:p-5, .p-5, .p-6) { padding: 14px; }
+  html[data-os-density="compact"] .os-signature .os-workspace :is(.gap-4, .gap-5, .gap-6) { gap: 12px; }
+  html[data-os-density="compact"] .os-signature .os-workspace :is(.py-2\.5, .py-3) { padding-block: 0.3rem; }
+  html[data-os-density="compact"] .os-signature .os-workspace td { padding-block: 0.35rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .os-signature *, .os-signature *::before, .os-signature *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* A view switch made of links (Approvals). */
+.os-signature a.os-switch[data-active="true"] { background: hsl(var(--card)); color: hsl(var(--foreground)); font-weight: 700; box-shadow: 0 1px 5px #0016262b; }
+html:not([data-theme="light"]) .os-signature a.os-switch[data-active="true"] { background: #29373f; }
+.os-signature a.os-switch { min-height: 38px; padding-inline: 14px; }
+
+/* Section tabs as one strip (profile, calendar scope). */
+.os-signature .os-tabs { border-radius: 16px; }
+.os-signature .os-tabs > a { min-height: 38px; }
+.os-signature .os-tabs > a:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+@media (pointer: coarse) { .os-signature .os-tabs > a { min-height: 40px; } }
+.os-signature [data-testid="calendar-view-switch"] { border-radius: 13px; padding: 3px; gap: 2px; }
+.os-signature [data-testid="calendar-view-switch"] > a { border-radius: 10px; }
+
+/* The employee identity header. */
+.os-signature .os-identity-mark { display: grid; place-items: center; flex: none; width: 64px; height: 64px; border-radius: 22px; font-weight: 700; font-size: 1.15rem; background: hsl(var(--sel)); color: hsl(var(--primary)); }
+@media (max-width: 640px) { .os-signature .os-identity-mark { width: 48px; height: 48px; border-radius: 16px; } }
+
+/* Where a payroll run stands. */
+.os-signature .os-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; text-align: center; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.os-signature .os-steps li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.os-signature .os-steps li + li::before { content: ""; position: absolute; top: 13px; right: calc(50% + 18px); width: calc(100% - 36px); border-top: 2px solid hsl(var(--border)); }
+.os-signature .os-step-dot { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px; border: 2px solid hsl(var(--ctl-border)); background: hsl(var(--card)); font-weight: 700; }
+.os-signature .os-steps li[data-done="true"] .os-step-dot { background: hsl(var(--sel)); border-color: hsl(var(--primary)); color: hsl(var(--primary)); }
+.os-signature .os-steps li[aria-current="step"] { color: hsl(var(--foreground)); font-weight: 700; }
+.os-signature .os-steps li[aria-current="step"] .os-step-dot { background: hsl(var(--primary)); border-color: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+
+/* Approvals: where "Review next" lands. */
+.os-signature [data-actionable] { scroll-margin-block: 6rem; }
+.os-signature [data-actionable]:focus { outline: 2px solid hsl(var(--ring)); outline-offset: 3px; border-radius: 0.75rem; }

@@ -1,10 +1,15 @@
 import Link from "next/link";
+import { momentDateText } from "@/lib/format/business-date";
 import { notFound } from "next/navigation";
-import { canDownloadPayrollReconciliation, canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
+import { resolveCountryTimeZone, canDownloadPayrollReconciliation, canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { RunStepper } from "./run-stepper";
+import { FigureField, FiguresToggle, Money, TypedText } from "@/components/payroll/figures";
+import { NetFigures } from "@/components/payroll/net-figures";
+import { reconciledBreakdown } from "@/lib/payroll/breakdown";
 import { encashmentLineText, employeeSubtotalText, runTotalText } from "./hold-totals";
 import { ENCASHMENT_PENDING_NOTE, isAffectedRun, isAutoEncashmentLine } from "@/lib/actions/payroll-encashment-hold";
 import { Alert } from "@/components/ui/alert";
@@ -113,6 +118,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const reviewHold = isApproved && !run.sent_at && (state?.leave_reviews_waiting ?? 0) > 0;
   const mayDownload = mayReadDownloads && state?.viewer.can_export === true;
 
+  // Run history times in the run company's own time zone, in words rather than a raw server timestamp.
+  const runTime = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: resolveCountryTimeZone(company?.country_code), day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso));
   const employeeName = new Map((employees ?? []).map((e) => [e.id, `${e.first_name} ${e.last_name}`]));
   // Finance writes hand-entered lines on a draft; HR prepares, re-checks, submits and replaces (payroll roles, row 96 B10).
   const canManage = canManagePayrollExport(session.grants, run.company_id);
@@ -171,34 +178,44 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
             Payroll run{company?.legal_name ? `: ${company.legal_name}` : ""} — {run.period_month}/{run.period_year}
           </h1>
           <p className="text-muted-foreground">
-            {stageWords ? stageWords.owner : run.authorized_at ? `Approved ${new Date(run.authorized_at).toLocaleString()}` : "Not approved yet"}
+            {stageWords ? stageWords.owner : run.authorized_at ? `Approved ${runTime(run.authorized_at)}` : "Not approved yet"}
           </p>
         </div>
-        <Badge>{run.status === "rejected" ? "returned" : run.status.replace(/_/g, " ")}</Badge>
+        <div className="flex flex-wrap items-center gap-2"><Badge>{run.status === "rejected" ? "returned" : run.status.replace(/_/g, " ")}</Badge><FiguresToggle /></div>
       </div>
 
       {!state ? (
         <LoadError what="where this run stands and what you can do on it" retryHref={`/payroll/${id}`} note="The lines below are real. No action is offered until this loads; this is a problem loading the information, not a missing permission." />
       ) : (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+        <Card data-testid="run-net">
+          <CardHeader>
+            <CardTitle className="text-base">{historical ? "Net recorded on this run" : "Net on this run"}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <NetFigures totals={state.totals} affected={affected} breakdown={linesError ? null : reconciledBreakdown(lines ?? [], state.totals, (l) => l.pay_category === "stipend" ? "Stipend" : COMPONENT_LABELS[l.component_code] ?? l.component_code.replace(/_/g, " "))} />
+          </CardContent>
+        </Card>
         <Card data-testid="run-state">
           <CardHeader>
             <CardTitle>Where this run stands: {stageWords!.owner}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <p data-testid="run-next">{stageWords!.next}</p>
+            <RunStepper state={state} />
+            <p data-testid="run-next" className="text-base font-medium">{stageWords!.next}</p>
             <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted-foreground">Prepared by</dt>
-              <dd>{state.prepared_by ?? "Not recorded"}{state.prepared_at ? `, ${new Date(state.prepared_at).toLocaleString()}` : ""}</dd>
+              <dd>{state.prepared_by ?? "Not recorded"}{state.prepared_at ? `, ${runTime(state.prepared_at)}` : ""}</dd>
               <dt className="text-muted-foreground">Submitted to Finance by</dt>
-              <dd>{state.submitted_at ? `${state.submitted_by ?? "Not recorded"}, ${new Date(state.submitted_at).toLocaleString()}` : state.status === "draft" ? "Not submitted yet" : "Not recorded (submitted before this was kept)"}</dd>
+              <dd>{state.submitted_at ? `${state.submitted_by ?? "Not recorded"}, ${runTime(state.submitted_at)}` : state.status === "draft" ? "Not submitted yet" : "Not recorded (submitted before this was kept)"}</dd>
               <dt className="text-muted-foreground">Finance check by</dt>
-              <dd>{state.finance_checked_at ? `${state.finance_checked_by ?? "Not recorded"}, ${new Date(state.finance_checked_at).toLocaleString()}` : ["pending_approval", "approved"].includes(state.status) ? "Not recorded (checked before this was kept)" : "Not checked yet"}</dd>
+              <dd>{state.finance_checked_at ? `${state.finance_checked_by ?? "Not recorded"}, ${runTime(state.finance_checked_at)}` : ["pending_approval", "approved"].includes(state.status) ? "Not recorded (checked before this was kept)" : "Not checked yet"}</dd>
               <dt className="text-muted-foreground">Final approval by</dt>
-              <dd>{state.authorised_at ? `${state.authorised_by ?? "Not recorded"}, ${new Date(state.authorised_at).toLocaleString()}` : "Not approved"}</dd>
+              <dd>{state.authorised_at ? `${state.authorised_by ?? "Not recorded"}, ${runTime(state.authorised_at)}` : "Not approved"}</dd>
               <dt className="text-muted-foreground">Marked as sent by</dt>
-              <dd>{state.sent_at ? `${state.sent_by ?? "Not recorded"}, ${new Date(state.sent_at).toLocaleString()} (sent is not paid)` : "Not sent"}</dd>
+              <dd>{state.sent_at ? `${state.sent_by ?? "Not recorded"}, ${runTime(state.sent_at)} (sent is not paid)` : "Not sent"}</dd>
               <dt className="text-muted-foreground">Totals by currency</dt>
-              <dd className="tabular-nums" data-testid="run-totals">{payrollTotalsText(state.totals)}{onHoldNote(affected)}</dd>
+              <dd className="tabular-nums" data-testid="run-totals"><Money>{payrollTotalsText(state.totals)}</Money>{onHoldNote(affected)}</dd>
             </dl>
             {state.history.filter((h) => h.decision !== "pending").length > 0 ? (
               <div className="space-y-1" data-testid="run-history">
@@ -207,8 +224,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                   {state.history.filter((h) => h.decision !== "pending").map((h, n) => (
                     <li key={n}>
                       {h.step === "finance" ? "Finance check" : h.step === "executive" ? "Final approval" : h.step}: {h.decision === "approved" ? (h.step === "finance" ? "checked and forwarded" : "approved") : h.decision === "rejected" ? "returned" : h.decision} by {h.person ?? "a person not recorded"}
-                      {h.decided_at ? `, ${new Date(h.decided_at).toLocaleString()}` : ""}
-                      {h.reason ? <span className="block text-muted-foreground">Reason: {h.reason}</span> : null}
+                      {h.decided_at ? `, ${runTime(h.decided_at)}` : ""}
+                      {h.reason ? <span className="block text-muted-foreground">Reason: <TypedText>{h.reason}</TypedText></span> : null}
                     </li>
                   ))}
                 </ul>
@@ -221,6 +238,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
             ) : null}
           </CardContent>
         </Card>
+        </div>
       )}
 
       {run.replaces_run_id ? (
@@ -257,14 +275,14 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
 
       {historical ? (
         <Alert>
-          <strong>Sent on {new Date(run.sent_at as string).toLocaleDateString()}.</strong> This is sent history. It records leave encashment as a quantity of days, not as money: those days are left out of the totals below, and this page does not show or verify what, if anything, was paid for them. Nothing here needs to be submitted again.
+          <strong>Sent on {momentDateText(run.sent_at as string, resolveCountryTimeZone(company?.country_code))}.</strong> This is sent history. It records leave encashment as a quantity of days, not as money: those days are left out of the totals below, and this page does not show or verify what, if anything, was paid for them. Nothing here needs to be submitted again.
         </Alert>
       ) : null}
 
       <Card>
         <CardHeader>
           <CardTitle>
-            {linesError ? "Payroll table" : `Payroll table (${employeeIds.length} employee${employeeIds.length === 1 ? "" : "s"}) — net total ${grandTotal}`}
+            {linesError ? "Payroll table" : <Money>{`Payroll table (${employeeIds.length} employee${employeeIds.length === 1 ? "" : "s"}) — net total ${grandTotal}`}</Money>}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -278,7 +296,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-medium">{employeeName.get(employeeId) ?? (employeesError ? "Name could not load" : "—")}</h3>
                   <span className="text-sm font-medium">
-                    Subtotal: {employeeSubtotalText(empLines, historical)}
+                    Subtotal: <Money>{employeeSubtotalText(empLines, historical)}</Money>
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -286,7 +304,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                     <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1.5 first:border-0 first:pt-0">
                       <div className="min-w-0">
                         <span className="capitalize">{(l as { pay_category?: string | null }).pay_category === "stipend" ? "Stipend" : COMPONENT_LABELS[l.component_code] ?? l.component_code.replace(/_/g, " ")}</span>
-                        {l.label ? <span className="ml-2 text-sm text-muted-foreground">— {l.label}</span> : null}
+                        {l.label ? <span className="ml-2 text-sm text-muted-foreground">— <TypedText>{l.label}</TypedText></span> : null}
                         {l.is_manual ? (
                           <span className="ml-2 rounded bg-secondary px-1.5 py-0.5 text-os-ui uppercase tracking-wide text-muted-foreground">
                             manual
@@ -302,7 +320,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                         ) : isCarriedCorrectionLine(l) ? (
                           // A carried leave pay correction: no Edit, no Delete, for anybody. The source and the route to correct it instead.
                           <div className="flex flex-col items-end gap-0.5 text-right" data-testid="carried-correction-line">
-                            <span className="font-medium">{l.currency} {l.amount}</span>
+                            <span className="font-medium"><Money>{`${l.currency} ${l.amount}`}</Money></span>
                             <span className="text-sm text-muted-foreground">{carriedDirectionWords(l.amount)}. Locked: verified by Finance.</span>
                             {state?.viewer.is_finance ? (
                               <Link className="text-sm underline" href={CARRIED_CORRECTIONS_HREF}>Source and correction</Link>
@@ -312,12 +330,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                           </div>
                         ) : isDraft && canManage ? (
                           <>
-                            <EditPayrollLineForm lineId={l.id} runId={run.id} currentAmount={Number(l.amount)} />
+                            <FigureField><EditPayrollLineForm lineId={l.id} runId={run.id} currentAmount={Number(l.amount)} /></FigureField>
                             <DeletePayrollLineButton lineId={l.id} runId={run.id} />
                           </>
                         ) : (
                           <span>
-                            {l.currency} {l.amount}
+                            <Money>{`${l.currency} ${l.amount}`}</Money>
                           </span>
                         )}
                       </div>
@@ -329,7 +347,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           })}
           {linesError ? null : (
           <div className="flex justify-end border-t border-border pt-3">
-            <span className="text-base font-semibold">Grand total: {grandTotal}</span>
+            <span className="text-base font-semibold">Grand total: <Money>{grandTotal}</Money></span>
           </div>
           )}
         </CardContent>
@@ -370,9 +388,9 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         </Card>
       ) : null}
 
-      <FirstSalarySection runId={run.id} />
+      <FirstSalarySection runId={run.id} timeZone={resolveCountryTimeZone(company?.country_code)} />
 
-      <StatementRelease runId={run.id} approved={isApproved} />
+      <StatementRelease runId={run.id} approved={isApproved} timeZone={resolveCountryTimeZone(company?.country_code)} />
 
       {reviewCases.length > 0 ? (
         <Card data-testid="review-cases">
@@ -397,12 +415,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                   </div>
                   <p className="text-sm"><span className="font-medium">Why:</span> {reasonWords(i.reason_codes)}</p>
                   <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
-                    {basisLines(i.basis as InclusionBasis).map((b) => <li key={b}>{b}</li>)}
+                    {basisLines(i.basis as InclusionBasis).map((b) => <li key={b}><Money>{b}</Money></li>)}
                   </ul>
                   {decided ? (
                     <p className="text-sm">
                       <span className="font-medium">Decision:</span>{" "}
-                      {i.decision === "pay_amount" ? `Pay ${i.currency ?? ""} ${i.decision_amount} as salary on this run` : "No salary line on this run"}. Reason: {i.decision_reason}
+                      {i.decision === "pay_amount" ? <Money>{`Pay ${i.currency ?? ""} ${i.decision_amount} as salary on this run`}</Money> : "No salary line on this run"}. Reason: <TypedText>{i.decision_reason}</TypedText>
                     </p>
                   ) : null}
                   {canRecordReview ? (
@@ -461,7 +479,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           {state?.viewer.is_finance ? <><span className="font-medium">Payroll is on hold.</span> <Link className="underline" href="/approvals">Review the leave request in Approvals.</Link></> : <><span className="font-medium">Payroll is on hold</span> while Finance reviews a leave request.</>}
         </p>
       ) : null}
-      {exceptionLoad.state === "ok" ? <ReleaseExceptionCard runId={run.id} view={exceptionLoad.view} sendHeld={reviewHold || !state} /> : null}
+      {exceptionLoad.state === "ok" ? <ReleaseExceptionCard runId={run.id} view={exceptionLoad.view} timeZone={resolveCountryTimeZone(company?.country_code)} sendHeld={reviewHold || !state} /> : null}
 
       {isApproved ? (
         <Card className="max-w-3xl" data-testid="reconciliation-file">
@@ -495,7 +513,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
             ) : (
               <ul className="text-sm text-muted-foreground">
                 {(exportsMade ?? []).map((x) => (
-                  <li key={x.version}>Version {x.version}: downloaded {new Date(x.exported_at).toLocaleString()} ({x.run_state === "sent" ? "run marked as sent" : "run approved"})</li>
+                  <li key={x.version}>Version {x.version}: downloaded {runTime(x.exported_at)} ({x.run_state === "sent" ? "run marked as sent" : "run approved"})</li>
                 ))}
               </ul>
             )}
@@ -538,6 +556,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           canApprove={state.viewer.can_approve}
           blockedBecause={state.viewer.approve_blocked_because}
           alternates={state.viewer.alternates}
+          totalsText={payrollTotalsText(state.totals)}
           openReviews={state.open_review_cases}
           leaveReviewsWaiting={state.leave_reviews_waiting}
           leavePayHolds={state.leave_pay_holds}

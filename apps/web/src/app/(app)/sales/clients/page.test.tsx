@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/sales/clients", useSearchParams: () => new URLSearchParams() }));
 vi.mock("./client-actions", () => ({ AddContactButton: () => null, ClientsToolbarActions: () => null }));
 vi.mock("@/lib/crm/context", () => ({ getCrmContext: async () => ({ userId: "u1", grants: [{ companyId: "c1", capabilities: [] }] }) }));
 

@@ -4,7 +4,7 @@
 //   1. every card's stops are contiguous (the order never leaves a card and comes back);
 //   2. inside a card the page position never goes back up (6px tolerance; a step left to right on the same row is fine);
 //   3. below xl (one column) the cards follow each other top to bottom; a card beside another (the pipeline and health pair at tablet width) is read left to right;
-//   4. at xl (two columns) the stops visit at most one right-hand-column run and one left-hand-column run, each top to bottom, and full-width cards (hero, counts strip, People & HR) sit between them;
+//   4. at xl (two columns) each block between full-width cards (hero, counts, People & HR) is read down one column and then the other, each top to bottom;
 //   5. Shift+Tab walks the same stops in exact reverse;
 //   6. no stop inside the page content is hidden under a fixed element (top bar, bottom bar, launchers) when it takes focus (the browser's own scroll) -- STRICT_FOCUS=0 downgrades this to a warning -- and none after scrollIntoView({block:"center"}).
 // Exit code 1 on any failed assertion. A user that cannot sign in or a page that fails to load is a failure, never a pass.
@@ -60,12 +60,10 @@ const describeFocus = () => {
   let region = null;
   if (cardEl && root) {
     const cr = cardEl.getBoundingClientRect(), rr = root.getBoundingClientRect();
-    const decisions = [...root.querySelectorAll("section")].find((s) => /needs me|needs you/i.test(s.getAttribute("aria-label") || ""));
     const attr = cardEl.closest("[data-myday-region]")?.getAttribute("data-myday-region");
-    const dl = decisions ? decisions.getBoundingClientRect().left : null;
-    region = cr.width >= rr.width * 0.9 ? "F" : dl !== null && cr.left >= dl - 1 ? "R" : "L";
+    region = cr.width >= rr.width * 0.9 ? "F" : cr.left >= rr.left + rr.width * 0.45 ? "R" : "L";
     if (innerWidth < 1280) region = "C";
-    if (attr && region !== "C" && region !== "F") region = attr === "right" ? "R" : "L";
+    if (attr && region !== "C" && region !== "F") region = attr === "work" ? "R" : attr === "now" ? "L" : region;
   }
   const sy = scrollY;
   return { label, tag: el.tagName.toLowerCase(), inContent, card, region, rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }, pageY: Math.round(r.top + sy), pageX: Math.round(r.left + scrollX), onScreen, covered: onScreen && !free, coveredByFixed, coveredBy };
@@ -77,14 +75,15 @@ async function walk(page, key) {
   let prev = null;
   for (let i = 0; i < 300; i++) {
     await page.keyboard.press("Tab");
-    await page.waitForTimeout(40);
+    await page.waitForTimeout(120); // longer than the 60ms an info popover takes to close after focus leaves its button
     const d = await page.evaluate(describeFocus);
     if (!d) break; // focus left the document (wrapped round to the browser)
     const sig = `${d.label}|${d.rect.x}|${d.pageY}`;
     if (sig === prev) break;
     prev = sig;
     // the same stop after scrollIntoView, for the "hidden under a fixed element" assertion
-    const after = await page.evaluate(() => { const el = document.activeElement; el.scrollIntoView({ block: "center", inline: "nearest" }); const fr = el.getClientRects()[0] ?? el.getBoundingClientRect(); const cx = Math.min(Math.max(fr.left + fr.width / 2, 0), innerWidth - 1), cy = Math.min(Math.max(fr.top + fr.height / 2, 0), innerHeight - 1); const h = document.elementFromPoint(cx, cy); const ok = !!h && (h === el || el.contains(h)); return { covered: !ok, by: ok || !h ? null : `${h.tagName.toLowerCase()}.${String(h.getAttribute("class") || "").split(/\s+/)[0]}` }; });
+    const after = await page.evaluate(async () => { const el = document.activeElement; el.scrollIntoView({ block: "center", inline: "nearest" }); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); // an open popover follows its button on the next frame
+      const fr = el.getClientRects()[0] ?? el.getBoundingClientRect(); const cx = Math.min(Math.max(fr.left + fr.width / 2, 0), innerWidth - 1), cy = Math.min(Math.max(fr.top + fr.height / 2, 0), innerHeight - 1); const h = document.elementFromPoint(cx, cy); const ok = !!h && (h === el || el.contains(h)); return { covered: !ok, by: ok || !h ? null : `${h.tagName.toLowerCase()}.${String(h.getAttribute("class") || "").split(/\s+/)[0]}` }; });
     stops.push({ i, ...d, coveredAfterScroll: after.covered, coveredAfterBy: after.by });
     // put the scroll back to where the browser had it, so the next Tab starts from natural behaviour
     await page.evaluate((y) => window.scrollTo(0, y), d.pageY - d.rect.y);
@@ -126,11 +125,15 @@ function assertOrder(stops, width) {
       if (b.pageY < a.pageY - 8 && !sideBySide) fails.push(`card "${b.card}" (y ${b.pageY}) is read after "${a.card}" (y ${a.pageY}) but sits above it`);
     }
   } else {
-    const cols = []; for (const c of cards) if (c.region === "R" || c.region === "L") { if (cols[cols.length - 1] !== c.region) cols.push(c.region); }
-    if (cols.length > 2) fails.push(`the two columns are interleaved at xl: ${cols.join(" ")}`);
-    for (const reg of ["R", "L"]) {
-      const list = cards.filter((c) => c.region === reg);
-      for (let k = 1; k < list.length; k++) if (list[k].pageY < list[k - 1].pageY - 8) fails.push(`${reg} column: "${list[k].card}" (y ${list[k].pageY}) is read after "${list[k - 1].card}" (y ${list[k - 1].pageY}) but sits above it`);
+    // My Day has two two-column blocks with full-width rows between them; each block is read down its left column, then its right.
+    const blocks = [[]]; for (const c of cards) if (c.region === "F") blocks.push([]); else blocks[blocks.length - 1].push(c);
+    for (const block of blocks) {
+      const cols = []; for (const c of block) if ((c.region === "R" || c.region === "L") && cols[cols.length - 1] !== c.region) cols.push(c.region);
+      if (cols.length > 2) fails.push(`the two columns are interleaved at xl: ${cols.join(" ")}`);
+      for (const reg of ["R", "L"]) {
+        const list = block.filter((c) => c.region === reg);
+        for (let k = 1; k < list.length; k++) if (list[k].pageY < list[k - 1].pageY - 8) fails.push(`${reg} column: "${list[k].card}" (y ${list[k].pageY}) is read after "${list[k - 1].card}" (y ${list[k - 1].pageY}) but sits above it`);
+      }
     }
     notes.push(`xl column sequence: ${cards.map((c) => c.region).join(" ")}`);
   }

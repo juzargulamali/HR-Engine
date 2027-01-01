@@ -508,7 +508,7 @@ describe("the compact Tracker: one toolbar, one attention line, concise cells", 
     expect(screen.getByTestId("summary-counts").textContent).toMatch(/1 activation to review/);
     expect(screen.getByTestId("tracker-filter-attention").textContent).toMatch(/1$/);        // the headline and the filter count the same activations
     expect(screen.getByTestId("tracker-date-D007").textContent).toBe("Ready by 1 Dec 2026 (overdue)");
-    expect(screen.getByTestId("tracker-next-D007").textContent).toBe("D007 Late wall was due 2026-12-01");
+    expect(screen.getByTestId("tracker-next-D007").textContent).toBe("D007 Late wall was due 1 Dec 2026");
     fireEvent.click(screen.getByTestId("tracker-filter-attention"));
     expect(screen.getByTestId("dp-activation-D007")).toBeTruthy();
   });

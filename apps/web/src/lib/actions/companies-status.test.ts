@@ -27,9 +27,9 @@ describe("deactivate and restore company (fictional ids)", () => {
     expect(await softDeleteCompany("c1")).toEqual({ error: NOT_ALLOWED });
     expect(await restoreCompany("c1")).toEqual({ error: NOT_ALLOWED });
   });
-  it("a data service error is passed on", async () => {
+  it("a data service error is reported without its raw text", async () => {
     answer = { data: null, error: { message: "boom" } };
-    expect(await softDeleteCompany("c1")).toEqual({ error: "boom" });
-    expect(await restoreCompany("c1")).toEqual({ error: "boom" });
+    expect(await softDeleteCompany("c1")).toEqual({ error: "That couldn’t be completed. Reload and check before trying again." });
+    expect(await restoreCompany("c1")).toEqual({ error: "That couldn’t be completed. Reload and check before trying again." });
   });
 });

@@ -10,6 +10,8 @@ const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateStrin
 type Person = { id: string; name: string; company_id: string };
 /** Per approved request the person may link: the recorded changes that can close it. `null` = that list could not be loaded. */
 type Links = Record<string, PersonalCorrectionLink[] | null>;
+import { personalCorrectionIsMine } from "./work";
+
 export type PersonalCorrectionsLoad = { state: "absent" } | { state: "failed" } | { state: "ok"; mine: PersonalCorrection[]; people: Person[]; peopleFailed: boolean; links?: Links };
 
 /**
@@ -71,7 +73,7 @@ export function PersonalCorrectionsSection({ load }: { load: PersonalCorrections
       <CardContent>
         <ul className="space-y-4">
           {mine.map((c) => (
-            <li key={c.id} className="space-y-2 rounded-md border border-border p-3 text-sm" data-testid={`personal-correction-${c.id}`}>
+            <li key={c.id} data-actionable={personalCorrectionIsMine(c) || undefined} className="space-y-2 rounded-md border border-border p-3 text-sm" data-testid={`personal-correction-${c.id}`}>
               <p className="font-medium">
                 {c.requester_name ?? "A colleague"} · {c.subject}{" "}
                 <span className="font-normal text-muted-foreground">· {PERSONAL_CORRECTION_CATEGORY_LABELS[c.category] ?? c.category}{c.company_name ? ` · ${c.company_name}` : ""}</span>

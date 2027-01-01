@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Alert } from "@/components/ui/alert";
+import { FigureField, ShowFiguresFirst, useFiguresHidden } from "@/components/payroll/figures";
 
 const initialState: ActionState = { error: null };
 
@@ -30,8 +31,10 @@ export function AddManualPayrollLineForm({
 }) {
   const [state, formAction, pending] = useActionState(addManualPayrollLine, initialState);
 
+  const hidden = useFiguresHidden();
+
   return (
-    <form action={formAction} className="space-y-3">
+    <form action={formAction} onSubmit={(e) => { if (hidden) e.preventDefault(); }} className="space-y-3">
       <input type="hidden" name="runId" value={runId} />
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
@@ -58,23 +61,24 @@ export function AddManualPayrollLineForm({
           </Select>
         </div>
       </div>
-      <div className="space-y-1.5">
+      <FigureField label="Description"><div className="space-y-1.5">
         <Label htmlFor="label">Description</Label>
         <Input id="label" name="label" placeholder="e.g. Q1 bonus, fine for late badge return" required />
-      </div>
+      </div></FigureField>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-1.5">
+        <FigureField label="Amount"><div className="space-y-1.5">
           <Label htmlFor="amount">Amount</Label>
           <Input id="amount" name="amount" type="number" step="0.01" min="0.01" required />
           <p className="text-sm text-muted-foreground">Always enter a positive number — deductions are stored negative automatically.</p>
-        </div>
+        </div></FigureField>
         <div className="space-y-1.5">
           <Label htmlFor="currency">Currency</Label>
           <Input id="currency" name="currency" maxLength={3} defaultValue={defaultCurrency} required />
         </div>
       </div>
       {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
-      <Button type="submit" size="sm" disabled={pending}>
+      <ShowFiguresFirst to="add this line" />
+      <Button type="submit" size="sm" disabled={hidden || pending} {...(hidden ? {} : { "data-figure": "" })}>
         {pending ? "Adding…" : "Add manual line"}
       </Button>
     </form>

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { plainMessage } from "@/lib/messages/plain";
 
 /**
  * Leave booked across or after a last day (migration 20270126001700). The database checks the role, the company, that Finance is a different
@@ -19,8 +20,8 @@ const typed = (formData: FormData): Record<string, string> => Object.fromEntries
 
 /** The functions' own sentences are written for staff (these codes); anything else gets the plain fallback. */
 function plain(error: { message?: string; code?: string }, fallback: string): string {
-  const own = ["P0001", "55000", "23514"].includes(error.code ?? "") || (error.code === "42501" && !/^permission denied/i.test(error.message ?? ""));
-  return own && error.message ? error.message : fallback;
+  const own = ["P0001", "55000", "23514"].includes(error.code ?? "") || (error.code === "42501" && !/^permission denied/i.test((error?.message ?? "")));
+  return own ? plainMessage(error.message, fallback) : fallback;
 }
 
 const recordSchema = z.object({

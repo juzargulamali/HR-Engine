@@ -12,7 +12,7 @@ Approved, staff-facing guidance. JARVIS answers "how do I" questions from the to
 
 Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A new rejection always has a reason, typed by the approver for you to read. After a rehire your balances start fresh; HR and Finance handle anything left from before. JARVIS cannot read or change leave: use the screens.
 
-1. Open My Leave. Came back early from leave that has started? Use I came back early on that request (in Poland a half day goes to HR to work out the hours): your manager confirms, then HR verifies, and only then do the unused days go back. Clocking in alone returns nothing.
+1. Open My Leave. Came back early from leave that has started? Use I came back early on that request (in Poland a half day goes to HR to work out the hours): what you have typed stays if you change the status filter, but it is not sent until you send it; your manager confirms, then HR verifies, and only then do the unused days go back. Clocking in alone returns nothing.
 2. Press the button for a new request, choose the type and dates, and read What this request uses before you send it (see What a leave request will use, and advance leave). If the kind of leave you need is not in the list, open Leave type missing? under the list: it names the HR Admins to speak to in private. Do not use Annual Leave instead.
 3. Under a request's status, "Awaiting approval." means it is with an approver now. "Not confirmed with an approver yet." means the page could not confirm that: refresh, and ask HR if it stays that way.
 4. A rejected request shows "Reason given:" with the approver's words, or "No reason was recorded". An Annual Leave balance below zero is shown as advance leave outstanding.
@@ -28,7 +28,7 @@ Your own leave balances and requests are on the My Leave page, and a new request
 
 Your own clock in and clock out are on My Attendance Clock; your own attendance record is on My Attendance.
 
-1. Open My Attendance Clock to clock in or out.
+1. Open My Attendance Clock to clock in or out. It confirms what was recorded and the time. If it says it is checking whether you clocked in or out, wait: it then says what was recorded. Press again only when it says to.
 2. Open My Attendance to see your record.
 3. If either page says "Could not load", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out. The clock page says the same when you have an open session whose current work mode it cannot find; if Try again does not clear it, ask HR to check today's session.
 
@@ -237,10 +237,10 @@ The attendance register leads with Needs review: days where a manual entry and t
 - links: Attendance register -> /attendance
 - screens: /attendance
 
-The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history.
+The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history. Unsaved rows are kept while you filter; only rows on screen are saved.
 
 1. Open the manual daily entry for the date and change only the rows that need it. Rows left as they were are not saved again.
-2. If you changed an existing entry, fill in Reason for changing. A first entry needs none.
+2. Give each person's own reason where asked. Share one only with Use for these entries.
 3. Press Save all. Corrections for this date, under the list, shows what was changed, by whom and why.
 
 ## Resolve a clock-in that was never closed
@@ -314,6 +314,21 @@ Use Correct pay record on the Compensation tab's history when an entry was wrong
 3. Read the old and new values, the pay in force today before and after, and any warnings, then enter the reason (5 to 500 characters).
 4. Save. If a scheduled pay change is based on the entry, cancel it first; the page says so.
 5. If the page says an approved payroll run or a final settlement is affected, tell Finance: nothing in payroll was changed and it needs a review.
+
+## Reading a payroll run
+- id: people-payroll-figures
+- area: people
+- status: published
+- keywords: payroll figures; net total; hide figures; show figures; totals by currency; partial total; payroll list; breakdown; is an approved run paid; approved or paid; approved sent and paid; figures hidden; button off while figures are hidden
+- links: Payroll -> /payroll
+- screens: /payroll; /payroll/[id]
+
+
+Payroll shows a separate net total for each currency, as recorded on the run. Currencies are never added together. A total marked partial is not complete: it leaves out leave encashment that is recorded in days and has no money amount yet. Approving a run, sending it and paying it are separate things: Approved means the figures were agreed, Marked as sent records that the file was passed on, and neither one means anyone has been paid.
+
+1. Open Payroll. The newest run shows its totals and where it stands; press Open the run for the lines.
+2. Press Hide figures while someone else can see your screen. Amounts and typed notes are covered in this browser tab only; nothing on the record changes, and it does not change who may see payroll.
+3. Press Show figures before you check a salary, record or replace an amount decision, add or change a line, ask for or decide an exception, forward a run to Finance or approve or return it. Those buttons stay off while figures are hidden. What you had already typed is still there.
 
 ## A payroll run says it is on hold
 - id: people-payroll-hold

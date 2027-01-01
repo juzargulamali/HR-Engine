@@ -249,3 +249,6 @@ html[data-session-cover] body > *:not([data-session-cover-ui]) * { visibility: h
 @media (max-width: 1023.98px) {
   html { scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
 }
+
+/* Payroll "Hide figures": covers amounts on a reload, before the page's own code has replaced them (components/payroll/figures.tsx). */
+html[data-figures-hidden] [data-figure] { visibility: hidden !important; }

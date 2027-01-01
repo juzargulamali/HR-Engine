@@ -243,7 +243,7 @@ describe("payroll run page: who is on the run and why, and the reconciliation fi
     const html = await page();
     expect(html).toContain("Needs Finance review (0 open of 1)");
     expect(html).toContain("Pay AED 1900.00 as salary on this run");
-    expect(html).toContain("Reason: Fictional: agreed part month");
+    expect(html).toContain('Reason: <span data-figure="">Fictional: agreed part month</span>');
     expect(html).not.toMatch(/<button[^>]* disabled=""[^>]*>Submit to Finance<\/button>/);
     // A decision whose line was removed is open again.
     withReasons(run("draft", null), [inc({ decision: "pay_amount", decision_amount: "1900.00", decision_reason: "x", decision_line_id: null, decided_at: "2041-06-01T08:00:00Z" })]);

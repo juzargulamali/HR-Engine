@@ -66,7 +66,7 @@ export function ListToolbar({ search, filters, clearHref, resetKeys, children }:
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
-  const [, start] = useTransition();
+  const [pending, start] = useTransition();
   const [text, setText] = useState(search?.value ?? "");
   const [seen, setSeen] = useState(search?.value ?? "");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -114,7 +114,8 @@ export function ListToolbar({ search, filters, clearHref, resetKeys, children }:
   const active = filters.some((f) => f.value !== "" && !f.scopeOnly) || (search?.value ?? "") !== "";
 
   return (
-    <div className="flex flex-wrap items-end gap-3" role="search">
+    <div className="flex flex-wrap items-end gap-3" role="search" aria-busy={pending || undefined}>
+      <span role="status" className="order-last self-center text-sm text-muted-foreground" data-testid="filter-pending">{pending ? "Updating…" : ""}</span>
       {search ? (
         <div className="min-w-[14rem] flex-1 sm:max-w-sm">
           <label htmlFor="lt-q" className="sr-only">{search.label ?? "Search"}</label>

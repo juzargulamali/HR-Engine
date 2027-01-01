@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { plainMessage } from "@/lib/messages/plain";
 
 export interface RecoveryCreditActionResult {
   error: string | null;
@@ -46,7 +47,7 @@ export async function adjustRecoveryCreditRequest(input: {
   });
 
   revalidatePath("/approvals");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 const decideSchema = z.object({
@@ -84,7 +85,7 @@ export async function decideRecoveryCreditRequest(input: {
   });
 
   revalidatePath("/approvals");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

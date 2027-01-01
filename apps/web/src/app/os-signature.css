@@ -18,19 +18,19 @@ html:has(.os-signature) {
   font-size: calc(100% * var(--os-scale));
 
   /* layout: every dimension that must line up with another is declared once, here */
-  --os-gap: 0.7rem;                    /* the margin of the floating panels */
-  --os-sidebar-w: 16.667rem;           /* 240px at the desktop size */
-  --os-rail-w: 5rem;                   /* the collapsed sidebar */
-  --os-header-h: 3.5rem;               /* the top bar (also the phone bar) */
+  --os-gap: 14px;                      /* the margin of the floating panels */
+  --os-sidebar-w: 212px;               /* with the 14px margin, the design's 226px rail allocation */
+  --os-rail-w: 70px;                   /* the collapsed sidebar */
+  --os-header-h: 80px;                 /* the top bar (also the phone bar) */
   --os-pad: 1.25rem;                   /* the inside padding of the workspace panel */
   --os-content-max: 80rem;             /* the readable width of an ordinary page */
   --os-content-wide: 100rem;           /* a page that opts in with data-os-wide (the Projects pilot) */
   --os-bottomnav-h: 3.5rem;            /* the phone bottom bar, without the safe-area inset */
 
   /* shape */
-  --os-r-panel: 1.25rem;
-  --os-r-card: 0.875rem;
-  --os-r-ctl: 0.625rem;
+  --os-r-panel: 23px;
+  --os-r-card: 21px;
+  --os-r-ctl: 13px;
   --os-r-chip: 999px;
 
   /* controls and icons */
@@ -54,10 +54,10 @@ html:has(.os-signature) {
   --text-xs: max(12px, 0.75rem);
 }
 /* Tablet: a little larger than desktop (the V3.1.1 tablet value is 15.2px). */
-@media (max-width: 63.99rem) { html:has(.os-signature) { --os-scale: 0.95; --os-gap: 0.5rem; } }
+@media (max-width: 63.99rem) { html:has(.os-signature) { --os-scale: 0.95; --os-gap: 0.5rem; --os-header-h: 69px; } }
 /* Phone: the sizing of the application before this change, unchanged. */
 @media (max-width: 39.99rem) {
-  html:has(.os-signature) { --os-scale: 1; --os-pad: 1rem; --os-header-h: 3rem; }
+  html:has(.os-signature) { --os-scale: 1; --os-pad: 1rem; --os-header-h: 64px; --os-r-card: 17px; }
 }
 
 /* Shadows and elevation. Dark depends on the edge light, light on a soft low shadow; both stay quiet. */
@@ -150,11 +150,20 @@ html[data-theme="light"] .os-logo-light { display: block; }
 /* ------------------------------------------------------------------ floating Chat and JARVIS (one place for their offsets) */
 .os-fab-chat { right: var(--os-fab-right); bottom: var(--os-fab-bottom); width: var(--os-fab); height: var(--os-fab); }
 .os-fab-jarvis { min-width: 44px; min-height: 44px; justify-content: center; }
+.os-fab-seat { display: none; }
 @media (max-width: 63.99rem) {
-  /* above the phone bottom bar, and above the JARVIS button */
-  .os-fab-chat { right: 0.75rem; bottom: calc(var(--os-bottomnav-h) + env(safe-area-inset-bottom) + 5.25rem); width: max(3rem, 44px); height: max(3rem, 44px); }
-  .os-fab-jarvis { right: 0.75rem; bottom: calc(var(--os-bottomnav-h) + env(safe-area-inset-bottom) + 2rem); }
+  /* Phone and tablet: the two buttons sit in the top bar, in seats it keeps for them, so they never cover a control further down the page. */
+  :root:has(.os-fab-chat) { --os-seat-chat: 48px; }
+  :root:has(.os-fab-jarvis) .os-fab-seat-jarvis, :root:has(.os-fab-chat) .os-fab-seat-chat { display: block; width: 40px; height: 40px; flex: none; }
+  .os-fab-chat, .os-fab-jarvis {
+    top: calc(env(safe-area-inset-top) + (var(--os-header-h) - 40px) / 2); bottom: auto; width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0;
+  }
+  .os-fab-chat { right: calc(var(--os-page-pad, 18px) + 48px); }
+  .os-fab-jarvis { right: calc(var(--os-page-pad, 18px) + 48px + var(--os-seat-chat, 0rem)); }
 }
+@media (max-width: 26.99rem) { :root:has(.os-fab-chat, .os-fab-jarvis) .os-topbar-logo { display: none; } }
+/* With both buttons there is no room beside them for the theme switch on a phone; the same choice is in the display settings. */
+@media (max-width: 26.99rem) { :root:has(.os-fab-jarvis):has(.os-fab-chat) .os-topbar .os-topbar-theme { display: none !important; } }
 .os-fab-chat { transition: transform var(--os-dur) var(--os-ease), box-shadow var(--os-dur) var(--os-ease); box-shadow: var(--os-sh-3); }
 .os-fab-chat:hover { transform: translateY(-2px); }
 .os-fab-chat:active { transform: translateY(0) scale(0.97); }

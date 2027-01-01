@@ -8,11 +8,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
-import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
 import { parseLeaveRequestImpact, sentLateLine, type LeaveRequestImpact } from "@/lib/leave/requestPreview";
 import { LeaveImpactLines } from "@/components/leave/leave-impact-lines";
 import { DecisionButtons } from "./decision-buttons";
-import { RoundASections, loadRoundA, roundAWaiting } from "./round-a-sections";
+import { RoundASections, loadRoundA } from "./round-a-sections";
 import { RecoveryCreditDecisionForm } from "./recovery-credit-decision-form";
 import { WorkOnLeaveConfirmations } from "./work-on-leave-confirmations";
 import { parseManagerLeaveDayWork } from "@/lib/attendance/leave-day-review";
@@ -40,6 +39,10 @@ import { LeaveChangesSection, leaveChangesEmpty, loadLeaveChangesToActOn } from 
 import { leaveWaitingLines, parseLeaveWaitingState, type LeaveWaitingState } from "@/lib/leave/waiting";
 import { parsePayrollRunsToDecide, payrollTotalsText, type PayrollRunState } from "@/lib/payroll/run-state";
 import { leaveTypeLabel } from "@/lib/leave/type-label";
+import { dateText } from "@/lib/projects/format";
+import { ApprovalsHead, MyRequestsView, ReviewedView, approvalsSummary, approvalsTab } from "./views";
+import { advanceRecheckIsMine, hrLeaveIsMine, noticeIsMine, payFindingIsMine, personalCorrectionIsMine } from "./work";
+import { viewerTimeZone } from "@/lib/format/business-date";
 
 export const metadata = { title: "Approvals" };
 
@@ -64,12 +67,22 @@ const UPDATED_NOTICE: Record<string, string> = {
   review_declined: "You declined. The request is kept and cannot be approved as it is: its reviewer can reject it, or the employee can cancel it. Tell the employee the reason yourself, in private.",
 };
 
-export default async function ApprovalsPage({ searchParams }: { searchParams?: Promise<{ updated?: string }> } = {}) {
-  const updatedNotice = UPDATED_NOTICE[(await searchParams)?.updated ?? ""] ?? null;
+export default async function ApprovalsPage({ searchParams }: { searchParams?: Promise<{ updated?: string; tab?: string }> } = {}) {
+  const params = (await searchParams) ?? {};
+  const updatedNotice = UPDATED_NOTICE[params.updated ?? ""] ?? null;
+  const tab = approvalsTab(params.tab);
   const session = await getCurrentSession();
   if (!session) return null;
 
   const supabase = await createClient();
+  if (tab !== "me") {
+    return (
+      <div className="space-y-6">
+        <ApprovalsHead tab={tab} />
+        {tab === "mine" ? <MyRequestsView supabase={supabase} employeeId={session.employeeId} /> : <ReviewedView supabase={supabase} userId={session.userId} timeZone={await viewerTimeZone(supabase, session.employeeId)} payrollLink={(session.grants ?? []).some((g) => ["hr_admin", "finance", "ceo", "cto"].includes(g.role))} />}
+      </div>
+    );
+  }
   // A read that fails is never shown as "nothing waiting": the page says it could not load (the whole page when the approvals
   // themselves failed, a notice when only a lookup did), and every row it can still show stays.
   const failedReads: string[] = [];
@@ -126,10 +139,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     logServerError({ route: "/approvals", operation: "load pending approvals" }, approvalsError);
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold">Approvals</h1>
-          <p className="text-muted-foreground">Requests waiting on your decision.</p>
-        </div>
+        <ApprovalsHead tab="me" />
         <LoadError what="your approvals" retryHref="/approvals" />
       </div>
     );
@@ -432,11 +442,12 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   // Round 2 (Q13): this person's unread notices that an all-companies CEO or CTO's own leave was processed when sent. For information only.
   const executiveLeaveNotices = await loadExecutiveLeaveNotices(supabase, session.userId);
   const resignationNotices = await loadResignationNotices(supabase, session.userId);
-  const recordNotices = await loadRecordNotices(supabase, session.userId);
+  const recordNotices = await loadRecordNotices(supabase, session.userId, session.employeeId);
   const leaveAdvanceRechecks = await loadLeaveAdvanceRechecksForHr(supabase);
   // Round 2: Recovery Leave days of the HR Admin's companies that cannot be used or expire until HR has reviewed them (on hold, or with no date).
   const recoveryCreditsWaiting = await loadRecoveryCreditsWaitingOnHr(supabase);
   // Round A: HR's final leave decisions, changes to records, pay authorisations and corrected last days.
+  const ownZone = await viewerTimeZone(supabase, session.employeeId);
   const roundA = await loadRoundA(supabase, (session.grants ?? []).some((g) => (g.role === "ceo" || g.role === "cto") && g.companyId === null && g.countryCode === null));
   // HR Batch 1 round 2 (owner answer 14): changes to approved leave (cancel, new dates, unused days) that this person decides, or that wait on HR.
   const leaveChanges = await loadLeaveChangesToActOn(supabase);
@@ -589,28 +600,51 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   const personalCorrections = await loadPersonalCorrectionsToActOn(supabase);
   // Pay changes waiting for a second authorised person, in the companies where this person holds HR Admin or Finance (HR Batch 1 round 2). Not read for anyone else.
   const payChanges = session!.grants.some((g) => g.role === "hr_admin" || g.role === "finance") ? await loadPayChangeApprovals(supabase) : null;
-  const nothingPending =
-    !roundAWaiting(roundA) &&
-    (personalCorrections.state === "absent" || (personalCorrections.state === "ok" && personalCorrections.mine.length === 0)) &&
-    (leaveWaitingOnHr.state === "absent" || (leaveWaitingOnHr.state === "ok" && leaveWaitingOnHr.rows.length === 0)) &&
-    executiveLeaveNotices.state === "ok" && // a failed read of the notices is said on the page, never beside "Nothing waiting"
-    recordNotices.state === "ok" &&
-    recordNotices.rows.length === 0 &&
-    resignationNotices.state === "ok" &&
-    (recoveryCreditsWaiting.state === "absent" || (recoveryCreditsWaiting.state === "ok" && recoveryCreditsWaiting.rows.length === 0)) &&
-    leaveChangesEmpty(leaveChanges) &&
-    leaveApprovals.length === 0 &&
-    claimApprovals.length === 0 &&
-    timesheetApprovals.length === 0 &&
-    letterApprovals.length === 0 &&
-    payrollToDecide !== null && payrollToDecide.length === 0 &&
-    recoveryApprovals.length === 0 &&
-    workToConfirm.length === 0 &&
-    expenseQueue !== null && expenseQueue.length === 0;
+  // ---- One account of the page: what this person can act on, what else is shown, and what could not be read (see ./work.ts). ----
+  const ok = <T extends { state: string }>(l: T | null): Extract<T, { state: "ok" }> | null => (l && l.state === "ok" ? (l as Extract<T, { state: "ok" }>) : null);
+  const payChangeRows = (ok(payChanges)?.approvals ?? []).filter((a) => a.status === "waiting");
+  const mineKeys = new Set<string>([
+    ...(expenseQueue ?? []).map((_, i) => `expense:${i}`),
+    ...[...leaveApprovals, ...claimApprovals, ...timesheetApprovals, ...letterApprovals, ...recoveryApprovals].map((a) => `approval:${a.id}`),
+    ...(payrollToDecide ?? []).map((r) => `payroll:${r.run_id}`),
+    ...(ok(roundA.hrLeave)?.rows ?? []).map((r) => `approval:${r.approval_id}`),
+    ...(ok(roundA.exits)?.rows ?? []).filter((r) => r.prepared_by !== session.userId).map((r) => `exit:${r.id}`),
+    ...(ok(roundA.pay)?.rows ?? []).filter((r) => r.can_authorise === true).map((r) => `pay:${r.id}`),
+    ...payChangeRows.filter((a) => a.my_part === "approve").map((a) => `pay:${a.id}`),
+    ...(ok(roundA.gaps)?.rows ?? []).filter((g) => g.can_respond || g.can_resolve).map((g) => `gap:${g.id}`),
+    ...(ok(roundA.notices)?.rows ?? []).filter(noticeIsMine).map((n) => `change:${n.id}`),
+    ...(ok(personalCorrections)?.mine ?? []).filter(personalCorrectionIsMine).map((c) => `personal:${c.id}`),
+    ...(ok(leaveChanges)?.lists.toDecide ?? []).filter((r) => r.change.approvalId).map((r) => `approval:${r.change.approvalId}`),
+    ...(ok(leaveChanges)?.lists.forHr ?? []).map((r) => `leave-change:${r.change.id}`),
+    ...(ok(leaveWaitingOnHr)?.rows ?? []).filter(hrLeaveIsMine).map((r) => `hr-leave:${r.requestId}`),
+    ...(ok(leaveSecondReviews)?.rows ?? []).map((r) => `review:${r.requestId}:${r.kind}`),
+    ...(ok(leavePayDifferences)?.rows ?? []).filter(payFindingIsMine).map((f) => `finding:${f.findingId}`),
+    ...(payrollSendExceptions.state === "ok" ? payrollSendExceptions.rows : []).filter((r) => r.canDecide && r.status === "requested").map((r) => `exception:${r.exceptionId}`),
+    ...(ok(leaveAdvanceRechecks)?.rows ?? []).filter((r) => advanceRecheckIsMine(r.recheck.state)).map((r) => `recheck:${r.requestId}`),
+    ...(ok(recoveryCreditsWaiting)?.rows ?? []).map((r) => `recovery-review:${r.employeeId}`),
+    ...workToConfirm.map((r) => `work:${r.request_id}:${r.local_date}`),
+  ]);
+  const waitingForMe = mineKeys.size;
+  // A list of decisions that could not be read makes any total incomplete; a list of notices does not, but it still rules out an all-clear.
+  const decisionListFailed =
+    failedReads.length > 0 ||
+    [roundA.hrLeave, roundA.pay, roundA.exits, roundA.gaps, roundA.notices, roundA.overdue, personalCorrections, payChanges, leaveWaitingOnHr, leaveSecondReviews, leavePayDifferences, leaveChanges, leaveAdvanceRechecks, recoveryCreditsWaiting, payrollSendExceptions].some((l) => l?.state === "failed");
+  const noticeListFailed = [executiveLeaveNotices, resignationNotices, recordNotices].some((l) => l.state === "failed");
+  // Rows drawn for information, or waiting on someone else.
+  const otherRows =
+    visibleUnresolvedRequests.length +
+    (workOnLeave ?? []).length +
+    [roundA.hrLeave, roundA.pay, roundA.exits, roundA.gaps, roundA.notices, roundA.overdue, leaveWaitingOnHr, leaveSecondReviews, leavePayDifferences, leaveAdvanceRechecks, recoveryCreditsWaiting, executiveLeaveNotices, resignationNotices, recordNotices]
+      .reduce((n, l) => n + (ok(l)?.rows.length ?? 0), 0) +
+    (ok(personalCorrections)?.mine.length ?? 0) +
+    payChangeRows.length +
+    (payrollSendExceptions.state === "ok" ? payrollSendExceptions.rows.length : 0) +
+    (ok(leaveChanges)?.lists.toDecide.length ?? 0) + (ok(leaveChanges)?.lists.forHr.length ?? 0);
+  const nothingPending = waitingForMe === 0 && otherRows === 0 && !decisionListFailed && !noticeListFailed;
   // An empty queue for a DEACTIVATED account is not "nothing waiting": the database hides the queue from a session that survived deactivation. Only read the
   // caller's own status when the list is empty (one small read); a read that fails is reported as such, never shown as active.
   let accountInactive: "active" | "inactive" | "unknown" = "active";
-  if (nothingPending && failedReads.length === 0) {
+  if (nothingPending) {
     const { data: own, error: ownError } = await supabase.from("profiles").select("is_active, account_status").eq("id", session.userId).maybeSingle();
     if (ownError || !own) accountInactive = "unknown";
     else if (!own.is_active || own.account_status === "deactivated") accountInactive = "inactive";
@@ -641,16 +675,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Approvals</h1>
-        <p className="text-muted-foreground">Requests waiting on your decision.</p>
-      </div>
+      <ApprovalsHead tab="me" summary={approvalsSummary(waitingForMe, decisionListFailed, otherRows)} next={waitingForMe > 0} />
 
       {updatedNotice ? <Alert data-testid="approvals-updated-notice">{updatedNotice}</Alert> : null}
 
       {failedReads.length > 0 ? <LoadError what={`part of your approvals (${failedReads.join(", ")})`} retryHref="/approvals" /> : null}
 
-      {nothingPending && failedReads.length === 0 ? (
+      {nothingPending ? (
         <Card>
           <CardContent>
             {accountInactive === "unknown" ? (
@@ -668,13 +699,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
       {expenseQueue && expenseQueue.length > 0 ? (
         <Card data-testid="approvals-expenses">
           <CardHeader><CardTitle>Expenses</CardTitle></CardHeader>
-          <CardContent><ExpenseCards rows={expenseQueue} showClaimant /></CardContent>
+          <CardContent data-actionable><ExpenseCards rows={expenseQueue} showClaimant /></CardContent>
         </Card>
       ) : null}
-      <RoundASections load={roundA} />
+      <RoundASections timeZone={ownZone} load={roundA} viewerUserId={session.userId} />
       <PersonalCorrectionsSection load={personalCorrections} />
       <LeaveChangesSection load={leaveChanges} />
-      {payChanges ? <PayChangeApprovalsCard load={payChanges.state === "ok" ? { state: "ok", approvals: payChanges.approvals.filter((a) => a.status === "waiting") } : payChanges} showEmployee retryHref="/approvals" /> : null}
+      {payChanges ? <PayChangeApprovalsCard load={payChanges.state === "ok" ? { state: "ok", approvals: payChanges.approvals.filter((a) => a.status === "waiting") } : payChanges} showEmployee retryHref="/approvals" timeZone={ownZone} /> : null}
       <LeaveRequestsWaitingOnHr load={leaveWaitingOnHr} />
       <LeaveSecondReviews load={leaveSecondReviews} />
       <LeavePayDifferences load={leavePayDifferences} />
@@ -684,7 +715,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
 
       <ResignationNotices load={resignationNotices} />
       <LeaveAdvanceRechecksForHr load={leaveAdvanceRechecks} />
-      <RecoveryCreditsWaitingOnHr load={recoveryCreditsWaiting} />
+      <RecoveryCreditsWaitingOnHr load={recoveryCreditsWaiting} timeZone={ownZone} />
       {(workOnLeave ?? []).length > 0 ? <WorkOnLeaveConfirmations rows={workOnLeave ?? []} /> : null}
 
       {leaveApprovals.length > 0 ? (
@@ -701,7 +732,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                   <TableHead>Dates</TableHead>
                   <TableHead>Days</TableHead>
                   <TableHead>Reason</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Elapsed</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -711,11 +742,11 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                   // A kind of leave with no balance of its own (unpaid, sick) has nothing to be short of.
                   const insufficientBalance = impactById.get(request.id)?.position.kind !== "none" && hasInsufficientBalance(request);
                   return (
-                    <TableRow key={a.id} id={`request-${request.id}`} className="scroll-mt-16">
+                    <TableRow key={a.id} id={`request-${request.id}`} data-actionable className="scroll-mt-16">
                       <TableCell>{employeeName(request.employee_id)}</TableCell>
                       <TableCell>{leaveTypeLabel(request.leave_type_code)}</TableCell>
                       <TableCell>
-                        {request.start_date === request.end_date ? request.start_date : `${request.start_date} – ${request.end_date}`}
+                        {request.start_date === request.end_date ? dateText(request.start_date) : `${dateText(request.start_date)} – ${dateText(request.end_date)}`}
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
@@ -748,11 +779,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         })()}
                       </TableCell>
                       <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
+                        {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
                         <DecisionButtons approvalId={a.id} reasonRequired coverOnly={(waitingById.get(a.entity_id)?.step?.hrReasons?.length ?? 0) > 0} />
@@ -779,7 +806,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                   <TableHead>Claim</TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead>Amount</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Elapsed</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -787,23 +814,19 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 {claimApprovals.map((a) => {
                   const claim = claimById.get(a.entity_id)!;
                   return (
-                    <ClickableRow key={a.id} href={`/reimbursements/${claim.id}`}>
+                    <ClickableRow key={a.id} href={`/reimbursements/${claim.id}`} data-actionable>
                       <TableCell>{employeeName(claim.employee_id)}</TableCell>
-                      <TableCell className="font-mono text-sm">
-                        <Link href={`/reimbursements/${claim.id}`} className="hover:underline">
-                          {claim.id.slice(0, 8)}…
+                      <TableCell>
+                        <Link href={`/reimbursements/${claim.id}`} className="font-semibold text-primary hover:underline">
+                          View claim
                         </Link>
                       </TableCell>
-                      <TableCell>{claim.claim_date}</TableCell>
+                      <TableCell>{dateText(claim.claim_date)}</TableCell>
                       <TableCell>
                         {claim.currency} {claimAmount(claim.total_amount)}
                       </TableCell>
                       <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
+                        {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
                         <DecisionButtons approvalId={a.id} />
@@ -828,7 +851,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 <TableRow>
                   <TableHead>Employee</TableHead>
                   <TableHead>Period</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Elapsed</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -836,17 +859,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 {timesheetApprovals.map((a) => {
                   const timesheet = timesheetById.get(a.entity_id)!;
                   return (
-                    <TableRow key={a.id}>
+                    <TableRow key={a.id} data-actionable>
                       <TableCell>{employeeName(timesheet.employee_id)}</TableCell>
                       <TableCell>
-                        {timesheet.period_start} – {timesheet.period_end}
+                        {dateText(timesheet.period_start)} – {dateText(timesheet.period_end)}
                       </TableCell>
                       <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
+                        {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
                         <DecisionButtons approvalId={a.id} />
@@ -871,7 +890,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 <TableRow>
                   <TableHead>Employee</TableHead>
                   <TableHead>Template</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Elapsed</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -879,15 +898,11 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 {letterApprovals.map((a) => {
                   const letter = letterById.get(a.entity_id)!;
                   return (
-                    <TableRow key={a.id}>
+                    <TableRow key={a.id} data-actionable>
                       <TableCell>{employeeName(letter.employee_id)}</TableCell>
                       <TableCell>{templateName.get(letter.template_id) ?? "—"}</TableCell>
                       <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
+                        {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
                         <DecisionButtons approvalId={a.id} />
@@ -922,7 +937,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
               </TableHeader>
               <TableBody>
                 {payrollToDecide.map((run) => (
-                  <TableRow key={run.run_id}>
+                  <TableRow key={run.run_id} data-actionable>
                     <TableCell>
                       {run.company ?? "Company"}: {run.period_month}/{run.period_year}
                     </TableCell>
@@ -1068,7 +1083,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         }
                       : null;
                   return (
-                    <TableRow key={a.id} id={`request-${recoveryRequest.id}`} className="scroll-mt-16">
+                    <TableRow key={a.id} id={`request-${recoveryRequest.id}`} data-actionable className="scroll-mt-16">
                       <TableCell>{employeeName(recoveryRequest.employee_id)}</TableCell>
                       <TableCell>{EVENT_TYPE_CELL[recoveryRequest.event_type] ?? recoveryRequest.event_type}</TableCell>
                       <TableCell className="text-sm text-muted-foreground max-md:min-w-0 max-md:break-words">
@@ -1141,7 +1156,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 {visibleUnresolvedRequests.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell>{unresolvedEmployeeById.get(r.employee_id) ? `${unresolvedEmployeeById.get(r.employee_id)!.first_name} ${unresolvedEmployeeById.get(r.employee_id)!.last_name}` : "—"}</TableCell>
-                    <TableCell>{r.work_date}</TableCell>
+                    <TableCell>{dateText(r.work_date)}</TableCell>
                     <TableCell>{Number(r.proposed_days)}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {r.awaiting_project_lead

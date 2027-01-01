@@ -12,6 +12,7 @@ import { msPutLetter, storageMode } from "@/lib/m365/hr-private";
 import { MODE_UNKNOWN_MESSAGE } from "@/lib/m365/storage-mode";
 import { resolveInitialApprover } from "./approvals";
 import { LetterDocument } from "@/lib/pdf/letter-document";
+import { plainMessage } from "@/lib/messages/plain";
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -45,7 +46,7 @@ export async function createLetterTemplate(_prevState: { error: string | null },
     body_template: d.bodyTemplate,
     requires_approval: d.requiresApproval !== "false",
   });
-  if (error) return { error: error.message };
+  if (error) return { error: plainMessage(error.message) };
 
   revalidatePath("/letters");
   return { error: null };
@@ -133,7 +134,7 @@ export async function issueLetter(_prevState: { error: string | null }, formData
     const { error: uploadError } = await supabase.storage
       .from("letters")
       .upload(filePath, pdfBuffer, { contentType: "application/pdf" });
-    if (uploadError) return { error: `Could not store the letter: ${uploadError.message}` };
+    if (uploadError) return { error: "The letter wasn’t stored. Nothing was issued. Try again." };
   }
 
   const initialStatus = template.requires_approval ? "pending_approval" : "issued";
@@ -142,7 +143,7 @@ export async function issueLetter(_prevState: { error: string | null }, formData
     .insert({ ...(msLetterId ? { id: msLetterId } : {}), employee_id: employeeId, template_id: templateId, generated_by: userId, file_path: filePath, status: initialStatus })
     .select("id")
     .single();
-  if (insertError || !letter) return { error: insertError?.message ?? "Could not create the letter." };
+  if (insertError || !letter) return { error: plainMessage(insertError?.message, "Could not create the letter.") };
 
   if (resolved) {
     const { error: approvalError } = await supabase.rpc("create_initial_approval", {
@@ -159,7 +160,7 @@ export async function issueLetter(_prevState: { error: string | null }, formData
       // there's nothing to preserve: clean up and let the caller retry.
       await removeHrFile("letters", filePath, () => supabase.storage.from("letters"));
       await supabase.from("generated_letters").delete().eq("id", letter.id);
-      return { error: `Could not route this letter for approval, so it wasn't issued: ${approvalError.message}. Please try again.` };
+      return { error: "The letter couldn’t be sent for approval, so it wasn’t issued. Try again." };
     }
   }
 
@@ -178,7 +179,7 @@ export async function deleteLetterTemplate(templateId: string): Promise<{ error:
   const supabase = await createClient();
   const { error } = await supabase.from("letter_templates").update({ deleted_at: new Date().toISOString() }).eq("id", templateId);
   revalidatePath("/letters");
-  return { error: error?.message ?? null };
+  return { error: error ? plainMessage(error.message) : null };
 }
 
 /**
@@ -192,7 +193,7 @@ export async function deleteLetter(letterId: string): Promise<{ error: string | 
   const { data: letter } = await supabase.from("generated_letters").select("file_path").eq("id", letterId).maybeSingle();
   const done = await deleteRecordWithFile("letters", letter?.file_path, () => supabase.storage.from("letters"), async () => {
     const { data, error } = await supabase.from("generated_letters").delete().eq("id", letterId).select("id");
-    return { error: error?.message ?? null, deleted: (data?.length ?? 0) > 0 };
+    return { error: error ? plainMessage(error.message) : null, deleted: (data?.length ?? 0) > 0 };
   });
   revalidatePath("/letters");
   return done;

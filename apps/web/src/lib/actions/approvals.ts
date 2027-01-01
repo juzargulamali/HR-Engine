@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { notifyAfterLeaveDecision } from "@/lib/email/leave-notifications";
+import { plainMessage } from "@/lib/messages/plain";
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -152,7 +153,7 @@ export async function decideApproval(input: { approvalId: string; decision: "app
   if (closed) return { error: "This request was already decided or closed, so nothing was changed. Your list has been updated.", stale: "closed" as const };
   // Annual Leave whose balance on record covers the days but is not confirmed by HR: held, never a shortfall (hint advance_confirmation_needed).
   if ((error as { hint?: string }).hint === "advance_confirmation_needed") return { error: LEAVE_CONFIRMATION_NEEDED };
-  return { error: error.message };
+  return { error: plainMessage(error.message) };
 }
 
 /** Said on the approve button's refusal when HR's confirmation of the Annual Leave balance is missing. Nothing was approved or taken off. */

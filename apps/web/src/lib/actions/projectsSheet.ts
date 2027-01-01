@@ -54,7 +54,7 @@ function currentOf(item: DpItem, line: DpLine | null, field: SheetField): { valu
 
 /** What the database said, as one of the Sheet's answers. 40001 (the row moved on) is handled by the caller because it needs the current value. */
 function failure(err: DbError): { status: "protected" | "invalid" | "denied" | "error"; message: string } {
-  const message = friendlyProjectError(err.message ?? "The save failed");
+  const message = friendlyProjectError(err?.message ?? "The save failed");
   const code = err.code ?? "";
   if (code === "42501" || /permission denied|not authenticated|row-level security/i.test(message)) return { status: "denied", message: /permission denied|row-level security/i.test(message) ? "You are not allowed to change this." : message };
   if (code === "23514") return { status: /read-only|released|warehouse|equipment tab/i.test(message) ? "protected" : "invalid", message };

@@ -51,7 +51,7 @@ describe("markPayrollSent", () => {
     answerRun({ status: "approved", sent_at: "2027-01-05T09:00:00Z" });
     const r = await markPayrollSent(RUN);
     expect(r.error).toMatch(/already marked as sent/i);
-    expect(r.error).toContain("2027-01-05");
+    expect(r.error).toContain("5 Jan 2027");
     expect(updates()).toEqual([]);
   });
 

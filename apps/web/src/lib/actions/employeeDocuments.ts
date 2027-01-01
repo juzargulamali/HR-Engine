@@ -9,6 +9,7 @@ import { discardHrUpload, evidenceOf, readBackHrUpload, repeatIsThisFile, rowIdF
 import { refusalOf, sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, UPLOAD_STALE_FILE, validateUploadMeta, type DeclaredFile, type PrepareUploadResult } from "@/lib/upload-rules";
 import { missingForType, ruleForKey, storedCode } from "@/lib/hr/document-types";
 import type { ActionState } from "./companies";
+import { plainMessage } from "@/lib/messages/plain";
 
 const uuid = z.string().uuid();
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
@@ -163,7 +164,7 @@ export async function addDocument(_prev: AddDocumentState, formData: FormData): 
       // Without this a failed row insert leaves the file in storage with nothing pointing at it.
       await discardHrUpload(bucket, filePath);
     }
-    return { error: error?.message ?? "The document could not be saved." };
+    return { error: plainMessage(error?.message, "The document could not be saved.") };
   }
 
   revalidatePath(`/employees/${employeeId.data}`);
@@ -236,7 +237,7 @@ export async function attachIdentityFile(input: { documentId: string; submission
     const { data: now } = await supabase.from("identity_documents").select("file_path").eq("id", doc.id).maybeSingle();
     if (now?.file_path === path) return { error: null, attached: true };
     await discardHrUpload("identity-documents", path);
-    return { error: now?.file_path ? "This document already has a file attached." : (error?.message ?? "The file could not be attached.") };
+    return { error: now?.file_path ? "This document already has a file attached." : (plainMessage(error?.message, "The file could not be attached.")) };
   }
 
   revalidatePath(`/employees/${doc.employee_id}`);

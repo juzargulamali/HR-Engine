@@ -96,7 +96,7 @@ describe("replaceRejectedRun: only the request that created the draft initialise
   it("the explicit Re-check is the one other way a draft is generated, and it reports its own failure", async () => {
     const db = database({ generation: "fails" });
     await replaceRejectedRun(REJECTED);
-    expect(await regenerateLines(DRAFT)).toEqual({ error: "a pay record could not be read" });
+    expect(await regenerateLines(DRAFT)).toEqual({ error: "That couldn’t be completed. Reload and check before trying again." });
     database(); // the cause is fixed
     log.length = 0;
     expect(await regenerateLines(DRAFT)).toEqual({ error: null });

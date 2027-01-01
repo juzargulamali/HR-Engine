@@ -171,8 +171,8 @@ Calendar has two views. My calendar shows your own task deadlines, the reviews w
 
 1. Open Projects & Tasks, then Calendar.
 2. Choose My calendar or Company calendar.
-3. Choose Month, Week or Agenda, and use the arrows or Today to move through time.
-4. On My calendar, tick what to show under Show only, choose a zone under Show times in, and press Apply.
+3. The calendar opens on the week. Choose Month, Week or Agenda, and use the arrows or Today to move through time.
+4. On a phone, open the Filters line first. On My calendar, tick what to show under Show only (the chosen ones are filled in), choose a zone under Show times in, and press Apply.
 5. Click an entry to open its project. Press Back to Calendar there to return to the same date, view and filters. A site activity reads the same in Month, Week and Agenda as on the Site schedule: Started only after the Project Manager recorded the start, Finished once it is marked done.
 
 ## Add a task to a project

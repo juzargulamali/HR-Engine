@@ -24,8 +24,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "My Day is the home page. It shows what needs you today, according to what you have access to. Needs me is one list of what waits for you. A Project Manager sees Review equipment booking there, one line per project. An Operations Manager also sees an Operations card with the number of situations waiting for a decision, the next three installations and the most urgent issue, and a line in Needs me when Sales answers their question. If a part cannot be loaded, the page says so and never shows zero.",
     "steps": [
-      "Open the home page of Enginious OS (My Day).",
-      "Read Needs me first. Each line opens the screen where you act.",
+      "Open the home page of Enginious OS (My Day). The card under your greeting is the one thing to do first; press it to open it.",
+      "The buttons under it open Approvals, Submit expense and Request leave. Then read Needs me: each line opens the screen where you act.",
       "Operations Managers: on the Operations card, press the number under Waiting for a decision to open that list in Operations.",
       "Press an installation or the most urgent issue to open that project or record.",
       "The Task & milestone health card counts your live projects as Blocked, At risk or On track from their tasks and milestones only. Press the i beside its title for the rule."
@@ -38,6 +38,44 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       {
         "label": "Operations Overview",
         "href": "/operations"
+      }
+    ],
+    "screens": [
+      "/"
+    ]
+  },
+  {
+    "id": "appearance",
+    "area": "general",
+    "title": "Change how Enginious OS looks",
+    "keywords": [
+      "theme",
+      "dark mode",
+      "light mode",
+      "crystal",
+      "obsidian",
+      "appearance",
+      "wallpaper",
+      "background",
+      "photo",
+      "blur",
+      "tint",
+      "compact",
+      "spacing",
+      "solid background",
+      "display"
+    ],
+    "summary": "Open Display to choose Crystal or Obsidian. On wider screens, you can also switch at the top. Crystal is the light look and Obsidian the dark one. Display (the sliders button) also sets the background to Glass, Wallpaper or Solid and, on a computer, the spacing. A wallpaper photo of your own stays in that one browser tab: it is not uploaded, other tabs and devices do not show it, and it is gone when you reload the page, close the tab or sign out.",
+    "steps": [
+      "Press the Display button (the sliders button), or Wallpaper on My Day.",
+      "Choose Crystal or Obsidian.",
+      "To use your own photo, press Choose wallpaper and pick a JPG, PNG or WebP image under 32 MB. Blur and Theme tint keep the page readable.",
+      "Press Remove to take the photo away, or Reset display to go back to the standard look."
+    ],
+    "links": [
+      {
+        "label": "My Day",
+        "href": "/"
       }
     ],
     "screens": [
@@ -67,7 +105,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Read the steps for your device in the sheet, or open Show other devices. If your browser offers it, press Install now.",
       "No button? Edge or Chrome on Windows: Install in the address bar or browser menu. Safari on a Mac: File, then Add to Dock. iPhone or iPad: in Safari, Share, then Add to Home Screen. Chrome on Android: menu, then Install app.",
       "Open Enginious OS from the new icon. Inside the installed app the Install entry is hidden.",
-      "If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, saving stays off until the page has been re-read from the server; then look at the page before you try again. When \"Refresh when you are ready\" appears, a new version is waiting: nothing reloads by itself. Each time you come back to the app it briefly shows \"Checking your session\" and re-reads the page before showing it again; anything you were typing is kept."
+      "If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, the app first checks what was saved; wait for that, then look at the page before you try again. When \"Refresh when you are ready\" appears, a new version is waiting: nothing reloads by itself. Each time you come back to the app it briefly shows \"Checking your session\" and reloads the page's information before showing it again; anything you were typing is kept."
     ],
     "links": [
       {
@@ -91,7 +129,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "waiting on me",
       "needs me"
     ],
-    "summary": "Decisions that are waiting for you are listed on the Approvals page. The page is empty when nothing is waiting.",
+    "summary": "Decisions that are waiting for you are listed on the Approvals page under For me. My requests shows what you sent that is still waiting, with who has it. Reviewed shows decisions you made on this page's lists; payroll and expense decisions are kept on the record itself. Review next jumps to the first waiting decision.",
     "steps": [
       "Open Approvals from the menu or from My Day.",
       "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
@@ -745,7 +783,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A new rejection always has a reason, typed by the approver for you to read. After a rehire your balances start fresh; HR and Finance handle anything left from before. JARVIS cannot read or change leave: use the screens.",
     "steps": [
-      "Open My Leave. Came back early from leave that has started? Use I came back early on that request (in Poland a half day goes to HR to work out the hours): your manager confirms, then HR verifies, and only then do the unused days go back. Clocking in alone returns nothing.",
+      "Open My Leave. Came back early from leave that has started? Use I came back early on that request (in Poland a half day goes to HR to work out the hours): what you have typed stays if you change the status filter, but it is not sent until you send it; your manager confirms, then HR verifies, and only then do the unused days go back. Clocking in alone returns nothing.",
       "Press the button for a new request, choose the type and dates, and read What this request uses before you send it (see What a leave request will use, and advance leave). If the kind of leave you need is not in the list, open Leave type missing? under the list: it names the HR Admins to speak to in private. Do not use Annual Leave instead.",
       "Under a request's status, \"Awaiting approval.\" means it is with an approver now. \"Not confirmed with an approver yet.\" means the page could not confirm that: refresh, and ask HR if it stays that way.",
       "A rejected request shows \"Reason given:\" with the approver's words, or \"No reason was recorded\". An Annual Leave balance below zero is shown as advance leave outstanding.",
@@ -782,7 +820,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Your own clock in and clock out are on My Attendance Clock; your own attendance record is on My Attendance.",
     "steps": [
-      "Open My Attendance Clock to clock in or out.",
+      "Open My Attendance Clock to clock in or out. It confirms what was recorded and the time. If it says it is checking whether you clocked in or out, wait: it then says what was recorded. Press again only when it says to.",
       "Open My Attendance to see your record.",
       "If either page says \"Could not load\", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out. The clock page says the same when you have an open session whose current work mode it cannot find; if Try again does not clear it, ask HR to check today's session."
     ],
@@ -1276,10 +1314,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "attendance correction history",
       "reason for change"
     ],
-    "summary": "The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history.",
+    "summary": "The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history. Unsaved rows are kept while you filter; only rows on screen are saved.",
     "steps": [
       "Open the manual daily entry for the date and change only the rows that need it. Rows left as they were are not saved again.",
-      "If you changed an existing entry, fill in Reason for changing. A first entry needs none.",
+      "Give each person's own reason where asked. Share one only with Use for these entries.",
       "Press Save all. Corrections for this date, under the list, shows what was changed, by whom and why."
     ],
     "links": [
@@ -1451,6 +1489,42 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-payroll-figures",
+    "area": "people",
+    "title": "Reading a payroll run",
+    "keywords": [
+      "payroll figures",
+      "net total",
+      "hide figures",
+      "show figures",
+      "totals by currency",
+      "partial total",
+      "payroll list",
+      "breakdown",
+      "is an approved run paid",
+      "approved or paid",
+      "approved sent and paid",
+      "figures hidden",
+      "button off while figures are hidden"
+    ],
+    "summary": "Payroll shows a separate net total for each currency, as recorded on the run. Currencies are never added together. A total marked partial is not complete: it leaves out leave encashment that is recorded in days and has no money amount yet. Approving a run, sending it and paying it are separate things: Approved means the figures were agreed, Marked as sent records that the file was passed on, and neither one means anyone has been paid.",
+    "steps": [
+      "Open Payroll. The newest run shows its totals and where it stands; press Open the run for the lines.",
+      "Press Hide figures while someone else can see your screen. Amounts and typed notes are covered in this browser tab only; nothing on the record changes, and it does not change who may see payroll.",
+      "Press Show figures before you check a salary, record or replace an amount decision, add or change a line, ask for or decide an exception, forward a run to Finance or approve or return it. Those buttons stay off while figures are hidden. What you had already typed is still there."
+    ],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll",
+      "/payroll/[id]"
     ]
   },
   {
@@ -2994,8 +3068,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open Projects & Tasks, then Calendar.",
       "Choose My calendar or Company calendar.",
-      "Choose Month, Week or Agenda, and use the arrows or Today to move through time.",
-      "On My calendar, tick what to show under Show only, choose a zone under Show times in, and press Apply.",
+      "The calendar opens on the week. Choose Month, Week or Agenda, and use the arrows or Today to move through time.",
+      "On a phone, open the Filters line first. On My calendar, tick what to show under Show only (the chosen ones are filled in), choose a zone under Show times in, and press Apply.",
       "Click an entry to open its project. Press Back to Calendar there to return to the same date, view and filters. A site activity reads the same in Month, Week and Agenda as on the Site schedule: Started only after the Project Manager recorded the start, Finished once it is marked done."
     ],
     "links": [

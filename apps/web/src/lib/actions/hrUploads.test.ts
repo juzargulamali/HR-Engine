@@ -99,7 +99,7 @@ describe("insurance documents", () => {
   it("removes the stored file when the row cannot be saved", async () => {
     arrives("insurance-documents", path(), pdfBytes(MB2));
     world.insertError = { message: "row-level security" };
-    expect((await addInsurancePolicy(idle, withFile())).error).toBe("row-level security");
+    expect((await addInsurancePolicy(idle, withFile())).error).toBe("You don’t have permission to do that.");
     expect(world.objects.size).toBe(0);
   });
 });

@@ -1,3 +1,4 @@
+import { momentDateText, viewerTimeZone } from "@/lib/format/business-date";
 import type { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -8,10 +9,11 @@ import { RECORD_NOTICE_TYPES } from "@/lib/roundA/notice-types";
 export type RecordNoticesLoad = { state: "failed" } | { state: "ok"; rows: { id: string; text: string; on: string }[] };
 
 /** The signed-in person's unread notices and reminders about record changes and waiting leave decisions (database updates 113 to 116). Their own rows only. */
-export async function loadRecordNotices(supabase: Awaited<ReturnType<typeof createClient>>, userId: string): Promise<RecordNoticesLoad> {
+export async function loadRecordNotices(supabase: Awaited<ReturnType<typeof createClient>>, userId: string, employeeId: string | null = null): Promise<RecordNoticesLoad> {
   const { data, error } = await supabase.from("notifications").select("id, payload, created_at").eq("user_id", userId).in("type", [...RECORD_NOTICE_TYPES]).is("read_at", null).order("created_at", { ascending: false }).limit(50);
   if (error) { console.error("[approvals] record notices read failed", error.message); return { state: "failed" }; }
-  return { state: "ok", rows: (data ?? []).map((n) => ({ id: n.id, on: String(n.created_at ?? "").slice(0, 10), text: String((n.payload as { text?: unknown } | null)?.text ?? "Something about your records needs a look.") })) };
+  const timeZone = (data ?? []).length > 0 ? await viewerTimeZone(supabase, employeeId) : "UTC";
+  return { state: "ok", rows: (data ?? []).map((n) => ({ id: n.id, on: n.created_at ? momentDateText(n.created_at, timeZone) : "", text: String((n.payload as { text?: unknown } | null)?.text ?? "Something about your records needs a look.") })) };
 }
 
 /** Reading or dismissing a notice is never an answer: the answer is given on the item itself. */

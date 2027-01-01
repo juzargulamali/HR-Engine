@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const action = vi.hoisted(() => ({ saveExpense: vi.fn(), findColleague: vi.fn(), jobsOn: vi.fn(), routePreview: vi.fn(), prepareExpenseReceipt: vi.fn() }));
 vi.mock("@/lib/actions/expenses", () => action);
 
+const upload = vi.hoisted(() => ({ uploadChosenFile: vi.fn() }));
+vi.mock("@/lib/hr-upload-client", () => upload);
+
+import { getWriteState, markWriteFailed, resetWriteStateForTests, unclaimedLoss } from "@/lib/pwa/write-tracker";
 import { ExpenseForm } from "./expense-form";
 
 const A = { employee_id: "11111111-1111-4111-8111-111111111111", name: "Fictional Current", employee_number: "F-1" };
@@ -32,6 +36,40 @@ function show() {
   type(/^amount/i, "21"); type(/what was it for/i, "Fictional parking");
 }
 const sent = () => action.saveExpense.mock.calls.map((c) => c[0].employeeId);
+
+describe("ExpenseForm: a failed attachment says what was saved", () => {
+  const attach = () => fireEvent.change(document.querySelector("#receipt")!, { target: { files: [new File(["x"], "receipt.png", { type: "image/png" })] } });
+  const shown = () => screen.getAllByRole("alert").map((a) => a.textContent).join(" | ");
+  beforeEach(() => upload.uploadChosenFile.mockReset().mockResolvedValue("The file could not be uploaded."));
+
+  it("a cut-off upload has one status: the form takes it, so the page-wide notice stays quiet", async () => {
+    resetWriteStateForTests();
+    upload.uploadChosenFile.mockImplementationOnce(async () => { markWriteFailed(false); return "The file could not be uploaded."; });
+    show(); attach(); await submit();
+    expect(getWriteState().open).toHaveLength(1);
+    expect(unclaimedLoss(getWriteState())).toBeUndefined();
+    resetWriteStateForTests();
+  });
+
+  it("nothing saved yet, and no save is attempted", async () => {
+    show(); attach(); await submit();
+    expect(shown()).toContain("Your expense hasn’t been saved yet.");
+    expect(action.saveExpense).not.toHaveBeenCalled();
+  });
+
+  it("an earlier saved draft is named as unchanged", async () => {
+    action.saveExpense.mockResolvedValueOnce(duplicate);
+    show(); await submit(); attach(); await submit();
+    expect(shown()).toContain("Your saved draft is unchanged.");
+  });
+
+  it("after an unanswered save, nothing is claimed about it", async () => {
+    action.saveExpense.mockRejectedValueOnce(new Error("connection lost"));
+    show(); await submit(); attach(); await submit();
+    expect(shown()).toContain("The file could not be uploaded.");
+    expect(shown()).not.toMatch(/saved yet|unchanged/);
+  });
+});
 
 describe("ExpenseForm: the person shown is the person saved", () => {
   it("a saved draft keeps its person: no other choice, and a way to open it or start a separate entry", async () => {

@@ -1,5 +1,7 @@
 "use client";
 
+import { FigureField, ShowFiguresFirst, useFiguresHidden } from "@/components/payroll/figures";
+
 import { useActionState } from "react";
 import { recordPayrollReviewDecision, type ReviewDecisionState } from "@/lib/actions/payroll";
 import { Button } from "@/components/ui/button";
@@ -15,10 +17,11 @@ const initialState: ReviewDecisionState = { error: null };
  */
 export function ReviewDecisionForm({ runId, employeeId, currency, decided, canSplit = false }: { runId: string; employeeId: string; currency: string | null; canSplit?: boolean; decided: { decision: string; amount: string | null; reason: string | null } | null }) {
   const [state, formAction, pending] = useActionState(recordPayrollReviewDecision, initialState);
+  const hidden = useFiguresHidden();
   const start: { decision: string; amount: string; reason: string; stipend?: string } = state.values ?? { decision: decided?.decision ?? "", amount: decided?.amount ?? "", reason: decided?.reason ?? "" };
   const id = (name: string) => `${name}-${employeeId}`;
   return (
-    <form action={formAction} className="space-y-3 rounded-md border border-border/70 p-3" data-testid={`review-form-${employeeId}`}>
+    <form action={formAction} onSubmit={(e) => { if (hidden) e.preventDefault(); }} className="space-y-3 rounded-md border border-border/70 p-3" data-testid={`review-form-${employeeId}`}>
       <input type="hidden" name="runId" value={runId} />
       <input type="hidden" name="employeeId" value={employeeId} />
       <fieldset className="space-y-1.5">
@@ -39,26 +42,27 @@ export function ReviewDecisionForm({ runId, employeeId, currency, decided, canSp
         ) : null}
       </fieldset>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-1.5">
+        <FigureField label="Amount"><div className="space-y-1.5">
           <Label htmlFor={id("amount")}>Amount{currency ? ` (${currency})` : ""}</Label>
           <Input id={id("amount")} name="amount" type="number" step="0.01" min="0.01" defaultValue={start.amount} />
           <p className="text-sm text-muted-foreground">Only for &quot;Pay this amount&quot;. Nothing is calculated for you.</p>
-        </div>
-        <div className="space-y-1.5">
+        </div></FigureField>
+        <FigureField label="Reason"><div className="space-y-1.5">
           <Label htmlFor={id("reason")}>Reason</Label>
           <Input id={id("reason")} name="reason" required minLength={3} defaultValue={start.reason} placeholder="How the amount was worked out, or why there is no line" />
-        </div>
+        </div></FigureField>
       </div>
       {canSplit ? (
-        <div className="space-y-1.5">
+        <FigureField label="Stipend part"><div className="space-y-1.5">
           <Label htmlFor={id("stipend")}>Stipend part{currency ? ` (${currency})` : ""}</Label>
           <Input id={id("stipend")} name="stipend" type="number" step="0.01" min="0.01" defaultValue={start.stipend ?? ""} />
           <p className="text-sm text-muted-foreground">Only for the two-part choice. The amount above is then the salary part.</p>
-        </div>
+        </div></FigureField>
       ) : null}
       {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
       {state.saved && !state.error ? <p role="status" className="text-sm text-muted-foreground">Decision recorded.</p> : null}
-      <Button type="submit" size="sm" disabled={pending}>
+      <ShowFiguresFirst to={decided ? "replace this decision" : "record this decision"} />
+      <Button type="submit" size="sm" disabled={hidden || pending} {...(hidden ? {} : { "data-figure": "" })}>
         {pending ? "Saving…" : decided ? "Replace the decision" : "Record the decision"}
       </Button>
     </form>

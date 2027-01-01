@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Manrope, Sora } from "next/font/google";
+import { Inter, Manrope, Sora, Space_Grotesk } from "next/font/google";
 import { cn } from "@/lib/utils";
 import "./globals.css";
 import "./os-design.css";
@@ -8,10 +8,16 @@ import "./os-sig-my-day.css";
 import "./os-sig-projects.css";
 import "./os-sig-sales-chat.css";
 import "./os-sig-modules.css";
+import "./os-studio.css";
 import { PWA_NAME, PWA_THEME_COLOR } from "@/lib/pwa/config";
 
 const manrope = Manrope({ subsets: ["latin"], variable: "--font-manrope" });
 const sora = Sora({ subsets: ["latin"], variable: "--font-sora" });
+// The signed-in shell's faces (the approved design). Self-hosted by the build; nothing is fetched from another service at runtime, and pages outside the shell do not preload them.
+const inter = Inter({ subsets: ["latin", "latin-ext"], variable: "--font-inter", preload: false });
+const space = Space_Grotesk({ subsets: ["latin", "latin-ext"], variable: "--font-space", preload: false });
+
+import { FIGURES_KEY } from "@/lib/payroll/figures-key";
 
 export const metadata: Metadata = {
   title: { default: "ENGINIOUS OS", template: "%s · ENGINIOUS OS" },
@@ -32,6 +38,9 @@ try {
     document.documentElement.setAttribute("data-theme", "light");
   }
 } catch (e) {}
+try {
+  if (window.sessionStorage.getItem("${FIGURES_KEY}") === "1") document.documentElement.setAttribute("data-figures-hidden", "");
+} catch (e) {}
 `;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -40,7 +49,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className={cn(manrope.variable, sora.variable, "min-h-screen font-sans antialiased")}>{children}</body>
+      <body className={cn(manrope.variable, sora.variable, inter.variable, space.variable, "min-h-screen font-sans antialiased")}>{children}</body>
     </html>
   );
 }
