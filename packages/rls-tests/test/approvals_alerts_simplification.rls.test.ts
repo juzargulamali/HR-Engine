@@ -239,6 +239,77 @@ describe("row 130: delayed leave, the sole HR employee's own leave, and pay chan
     await expect(value(hr, "leave_hr_direct_decide($1, true, 'Team is covered')", [a.id])).rejects.toThrow(/already decided/);
   });
 
+  it("the deadline is the fourth working day, or the first when urgent; a missing calendar holds it; one of two simultaneous decisions counts", async () => {
+    const ageTo = async (approval: string, working: number) => {
+      for (let d = 0; d < 20; d += 1) {
+        await age(approval, d);
+        const got = (await one<{ a: number }>(`select age as a from _leave_step_age('${approval}')`)).a;
+        if (got === working) return;
+      }
+      throw new Error(`no date gives ${working} working days`);
+    };
+    const due = async (approval: string) => (await one<{ d: boolean }>(`select due as d from _leave_step_age('${approval}')`)).d;
+    const later = await step(await submit(await staff(), "sick", 25));
+    await ageTo(later.id, 3); expect(await due(later.id)).toBe(false);
+    await ageTo(later.id, 4); expect(await due(later.id)).toBe(true);
+    const soon = await step(await submit(await staff(), "sick", 1));
+    await ageTo(soon.id, 0); expect(await due(soon.id)).toBe(false);
+    await expect(value(hr, "leave_hr_direct_decide($1, true, 'Team is covered')", [soon.id])).rejects.toThrow(/still has time/);
+    await ageTo(soon.id, 1); expect(await due(soon.id)).toBe(true);
+    await age(later.id, 12);
+    const mode = (m: string) => db.seed(`set session_replication_role = replica; update policy_versions set payload = jsonb_set(payload, '{deduction_mode}', '"${m}"') where policy_type = 'leave_rules' and version_no = 301; set session_replication_role = origin`);
+    await mode("workingDays"); // working-day rules need a confirmed holiday calendar
+    await db.seed("update leave_calendar_confirmations set status = 'superseded', superseded_at = now() where country_code = 'AE' and status = 'current'");
+    try {
+      await expect(value(hr, "leave_hr_direct_decide($1, true, 'Team is covered')", [later.id])).rejects.toThrow(/calendar/);
+    } finally {
+      await mode("calendarDays");
+      await confirmFixtureCalendar(db, "AE", 2026);
+    }
+
+    for (const first of ["hr", "manager"] as const) {
+      const id = await submit(await staff(), "sick", 30);
+      const a = await step(id);
+      await age(a.id, 12);
+      const byHr = (q: Query) => q(`select leave_hr_direct_decide($1, true, 'Team is covered')`, [a.id]);
+      const byManager = (q: Query) => q(`select decide_leave_approval($1, 'rejected', 'Fictional clash')`, [a.id]);
+      let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+      let holding!: () => void; const isHolding = new Promise<void>((r) => { holding = r; });
+      const winner = db.asUserCommit((first === "hr" ? hr : manager).userId, async (q) => { await (first === "hr" ? byHr : byManager)(q as Query); holding(); await gate; });
+      await isHolding;
+      const other = db.asUserCommit((first === "hr" ? manager : hr).userId, async (q) => { await (first === "hr" ? byManager : byHr)(q as Query); }).then(() => "ok", (e: Error) => e.message);
+      await new Promise((r) => setTimeout(r, 200));
+      open(); await winner;
+      expect(await other).not.toBe("ok");
+      expect(await status(id)).toBe(first === "hr" ? "approved" : "rejected");
+      expect(await one(`select count(*)::int as n from approvals where entity_id = '${id}' and decision <> 'pending'`)).toEqual({ n: 1 });
+    }
+  });
+
+  it("with the manager absent throughout, temporary cover moves the sole HR employee's leave to the other founder, who decides once", async () => {
+    const id = await submit(hr, "sick", 55);
+    const a = await step(id);
+    await age(a.id, 12);
+    // before any cover: nobody here can move it without appointing themselves, and both are told so
+    for (const who of [hr, cto]) expect((await value<Row[]>(who, "leave_founder_cover_options()")).find((r) => r.request_id === id)).toMatchObject({ can_move: false, founders: null });
+    await expect(value(cto, "leave_founder_cover($1, $2, 'Manager away')", [a.id, cto.employeeId])).rejects.toThrow(/to yourself/);
+    await expect(value(hr, "leave_founder_cover($1, $2, 'Manager away')", [a.id, cto.employeeId])).rejects.toThrow(/cannot move/);
+    await expect(value(finance, "leave_founder_cover($1, $2, 'Manager away')", [a.id, cto.employeeId])).rejects.toThrow(/cannot move/);
+    // the existing setup step: HR Admin for a short time to an independent person
+    await db.seed(`insert into user_roles (user_id, role, company_id) values ('${finance.userId}', 'hr_admin', '${COMPANY_AE}')`);
+    try {
+      expect((await value<Row[]>(finance, "leave_founder_cover_options()")).find((r) => r.request_id === id)).toMatchObject({ can_move: true });
+      expect(await value(finance, "leave_founder_cover($1, $2, 'Manager away until next week')", [a.id, cto.employeeId])).toBe("moved");
+      expect((await step(id)).approver_id).toBe(cto.userId);
+      await expect(run(ceo, "select decide_leave_approval($1, 'approved', 'Late')", [a.id])).rejects.toThrow();
+      await run(cto, "select decide_leave_approval($1, 'approved', 'Cover confirmed')", [a.id]);
+    } finally {
+      await db.seed(`delete from user_roles where user_id = '${finance.userId}' and role = 'hr_admin'`);
+    }
+    expect(await status(id)).toBe("approved"); // one decision: the temporary grant added no HR step
+    expect(await one(`select count(*)::int as n from approvals where entity_id = '${id}'`)).toEqual({ n: 1 });
+  });
+
   it("the sole HR employee's own late leave is one decision by their founder manager, with a reason", async () => {
     const id = await submit(hr, "sick", -20);
     const a = await step(id);

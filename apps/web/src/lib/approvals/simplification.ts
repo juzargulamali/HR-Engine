@@ -17,7 +17,7 @@ export type LeaveStep = {
 };
 export type FounderCover = {
   approval_id: string; request_id: string; employee_name: string; leave_type_code: string; start_date: string; end_date: string; with_name: string | null; step_since: string;
-  working_days: number | null; urgent: boolean; founders: { employee_id: string; name: string }[] | null;
+  working_days: number | null; urgent: boolean; founders: { employee_id: string; name: string }[] | null; can_move: boolean; mine: boolean;
 };
 export type DirectClaim = {
   claim_id: string; version: number; claimant_name: string; mine: boolean; category: string; purpose: string | null; expense_date: string; amount: number; currency: string; receipts: number;

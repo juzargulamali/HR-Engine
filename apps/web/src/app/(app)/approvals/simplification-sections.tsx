@@ -43,7 +43,8 @@ export function SimplificationSections({ load, today }: { load: Simplification; 
   const own = load.ownFinish.state === "ok" ? load.ownFinish.data.items.filter((i) => i.can_decide || i.can_finish) : [];
   const due = load.leaveSteps.state === "ok" ? load.leaveSteps.data.filter((r) => r.can_decide) : [];
   const claims = load.direct.state === "ok" ? load.direct.data.filter(directIsMine) : [];
-  const cover = load.founderCover.state === "ok" ? load.founderCover.data.filter((c) => (c.founders ?? []).length > 0) : [];
+  const cover = load.founderCover.state === "ok" ? load.founderCover.data.filter((c) => c.can_move) : [];
+  const held = load.founderCover.state === "ok" ? load.founderCover.data.filter((c) => !c.can_move) : [];
   return (
     <>
       {load.ownFinish.state === "failed" ? <Failed title="Finish times to check" /> : own.length > 0 ? (
@@ -66,6 +67,15 @@ export function SimplificationSections({ load, today }: { load: Simplification; 
             <li key={c.approval_id} className={row}>
               <p><strong>{c.employee_name}</strong> · {leaveTypeLabel(c.leave_type_code)} · {dates(c.start_date, c.end_date)} · with {c.with_name ?? "the manager"}</p>
               <details><summary className="min-h-11 cursor-pointer sm:min-h-0">Move the decision</summary><div className="pt-2"><FounderCoverForm approvalId={c.approval_id} founders={c.founders!} /></div></details>
+            </li>
+          ))}</ul></CardContent></Card>
+      ) : null}
+      {held.length > 0 ? (
+        <Card data-testid="leave-held"><CardHeader><CardTitle>Leave waiting for someone who can move it</CardTitle></CardHeader>
+          <CardContent><ul className="space-y-4">{held.map((c) => (
+            <li key={c.approval_id} className={row}>
+              <p><strong>{c.mine ? "Your leave" : c.employee_name}</strong> · {leaveTypeLabel(c.leave_type_code)} · {dates(c.start_date, c.end_date)} · still with {c.with_name ?? "the manager"}</p>
+              <p>{c.mine ? "You cannot move or decide your own leave." : "You cannot move it to yourself."} {c.with_name ?? "The manager"} can still decide it from anywhere. If they cannot, a System Administrator gives HR Admin for a short time to someone else in People &amp; Access; that person moves it to the other CEO or CTO. Remove the access afterwards.</p>
             </li>
           ))}</ul></CardContent></Card>
       ) : null}

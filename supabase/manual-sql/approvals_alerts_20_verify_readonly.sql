@@ -21,11 +21,11 @@ with e(fn, after) as (values
   ('public.expense_founder_clear(uuid,integer,text)'), ('public.expense_direct_reserve(uuid)'), ('public.expense_direct_proof(uuid,date,text,text,text,uuid)'), ('public.expense_direct_confirm(uuid,uuid)'),
   ('public.expense_direct_release(uuid,text)'), ('public.expense_direct_reconcile(uuid,boolean,text,uuid)'), ('public.expense_direct_unsure(uuid,text)'), ('public.expense_reversal_report(uuid,numeric,date,text,text,text)'),
   ('public.expense_reversal_review(uuid,text,text)'), ('public.expense_reversal_repay(uuid,text)'), ('public.expense_direct_list()'), ('public.approvals_oversight()')
-), t(n) as (values ('hr_self_clock_proposals'), ('recovery_alert_reconciliations'), ('expense_founder_clearances'), ('expense_direct_reservations'), ('expense_direct_proofs'), ('expense_payment_reversals'))
+), t(n) as (values ('hr_self_clock_proposals'), ('recovery_alert_reconciliations'), ('expense_founder_clearances'), ('expense_direct_reservations'), ('expense_direct_proofs'), ('expense_payment_reversals'), ('leave_sole_hr_requests'))
 select row_no, check_name, case when ok then 'OK' else 'STOP' end as result from (
   select 1 as row_no, 'replaced functions are the new versions: ' || coalesce((select string_agg(e.fn, ', ') from e where (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure(e.fn)) is distinct from e.after), 'all') as check_name,
          not exists (select 1 from e where (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure(e.fn)) is distinct from e.after) as ok
-  union all select 2, 'the six new tables exist, closed to signed-in and anonymous roles, with row security',
+  union all select 2, 'the seven new tables exist, closed to signed-in and anonymous roles, with row security',
          (select bool_and(to_regclass('public.' || t.n) is not null and (select relrowsecurity from pg_class where oid = to_regclass('public.' || t.n))
              and not has_table_privilege('authenticated', to_regclass('public.' || t.n), 'select, insert, update, delete')
              and not has_table_privilege('anon', to_regclass('public.' || t.n), 'select, insert, update, delete')) from t)

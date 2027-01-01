@@ -4,11 +4,41 @@
 -- Q24: the pay-change step offered on screen is the one the database accepts (Finance checks; job title included).
 -- Additive. No data is rewritten, no role is granted, no schedule or delivery switch changes.
 
--- Is the employee behind this request HR Admin with nobody else who could take the HR step?
+-- Requests that were the sole HR employee's own when they were sent. The route is fixed then, so a temporary HR Admin given later
+-- (cover while someone is away) does not change how the request is decided.
+create table if not exists public.leave_sole_hr_requests (
+  request_id uuid primary key references public.leave_requests(id) on delete cascade,
+  marked_at  timestamptz not null default now()
+);
+alter table public.leave_sole_hr_requests enable row level security;
+revoke all on table public.leave_sole_hr_requests from public, anon, authenticated;
+
+create or replace function public._leave_sole_hr_mark() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  insert into public.leave_sole_hr_requests (request_id)
+    select lr.id from public.leave_requests lr join public.employees e on e.id = lr.employee_id
+     where lr.id = new.entity_id and public.user_has_role(e.user_id, 'hr_admin', e.company_id) and not public._hr_other_hr_exists(e.id)
+  on conflict (request_id) do nothing;
+  return null;
+end $$;
+revoke all on function public._leave_sole_hr_mark() from public, anon, authenticated;
+drop trigger if exists leave_sole_hr_mark on public.approvals;
+create trigger leave_sole_hr_mark after insert on public.approvals
+  for each row when (new.entity_type = 'leave_request') execute function public._leave_sole_hr_mark();
+-- requests already waiting when this is installed
+insert into public.leave_sole_hr_requests (request_id)
+  select lr.id from public.leave_requests lr join public.employees e on e.id = lr.employee_id
+   where lr.status in ('submitted', 'pending_approval') and lr.deleted_at is null
+     and public.user_has_role(e.user_id, 'hr_admin', e.company_id) and not public._hr_other_hr_exists(e.id)
+on conflict (request_id) do nothing;
+
+-- Is this the sole HR employee's own request?
 create or replace function public._leave_sole_hr_request(p_request_id uuid) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
   select exists (select 1 from public.leave_requests lr join public.employees e on e.id = lr.employee_id
-     where lr.id = p_request_id and public.user_has_role(e.user_id, 'hr_admin', e.company_id) and not public._hr_other_hr_exists(e.id))
+     where lr.id = p_request_id and public.user_has_role(e.user_id, 'hr_admin', e.company_id)
+       and (exists (select 1 from public.leave_sole_hr_requests m where m.request_id = lr.id) or not public._hr_other_hr_exists(e.id)))
 $$;
 revoke all on function public._leave_sole_hr_request(uuid) from public, anon, authenticated;
 
@@ -1054,7 +1084,8 @@ begin
         'approval_id', a.id, 'request_id', lr.id, 'employee_name', btrim(e.first_name || ' ' || e.last_name), 'company_id', e.company_id,
         'leave_type_code', lr.leave_type_code, 'start_date', lr.start_date, 'end_date', lr.end_date,
         'with_name', public.hr_person_name(a.approver_id), 'step_since', a.created_at, 'working_days', s.age, 'urgent', s.urgent,
-        'founders', f.list) order by lr.start_date, lr.id)
+        'founders', case when m.mover then f.list end, 'can_move', m.mover and f.list is not null,
+        'mine', e.user_id = auth.uid(), 'applicant_name', btrim(e.first_name || ' ' || e.last_name)) order by lr.start_date, lr.id)
       from public.approvals a
       join public.leave_requests lr on lr.id = a.entity_id and lr.deleted_at is null and lr.status in ('submitted', 'pending_approval')
       join public.employees e on e.id = lr.employee_id
@@ -1062,9 +1093,10 @@ begin
       cross join lateral (select jsonb_agg(jsonb_build_object('employee_id', m.id, 'name', public.hr_person_name(m.user_id)) order by m.id) as list
                             from public.employees m where public._lc_founder(m.user_id) and m.deleted_at is null and m.user_id is distinct from e.user_id
                              and m.user_id is distinct from a.approver_id and m.user_id <> auth.uid()) f
-     where a.entity_type = 'leave_request' and a.decision = 'pending' and e.user_id is distinct from auth.uid() and f.list is not null
+      cross join lateral (select e.user_id is distinct from auth.uid() and (public.has_role('hr_admin', e.company_id, e.country_code) or public._lc_founder(auth.uid())) as mover) m
+     where a.entity_type = 'leave_request' and a.decision = 'pending' and (a.approver_id is distinct from auth.uid() or f.list is not null)
        and public._leave_sole_hr_request(lr.id)
-       and (public.has_role('hr_admin', e.company_id, e.country_code) or public._lc_founder(auth.uid()))
+       and (e.user_id = auth.uid() or m.mover)
        and (public._leave_step_block_reason(a.id) is not null or ((coalesce(s.age >= 4, false) or (s.urgent and coalesce(s.age, 0) >= 1))
              and not public._leave_step_named_by_hr(a.id, a.approver_id)))
   ), '[]'::jsonb);
