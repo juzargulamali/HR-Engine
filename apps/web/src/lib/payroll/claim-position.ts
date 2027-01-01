@@ -14,6 +14,10 @@ export function claimPayrollText(position: ClaimPosition | undefined, failed: bo
       return "Approved. Not on a payroll run yet.";
     case "paid_directly":
       return "Cleared and reimbursed directly. It is not on payroll.";
+    case "direct_not_confirmed":
+      return "Cleared and held for a direct payment. Payroll does not pick it up.";
+    case "reversal_held":
+      return "Held: a bank reversal is being checked. Nothing is paid again until it is settled.";
     case "company_card":
       return "Cleared. Paid by company card, so nothing is owed to you.";
     case "company_bill":
@@ -35,6 +39,8 @@ export const CLAIM_POSITION_SHORT: Record<string, string> = {
   not_on_a_run: "Not on a run",
   on_a_run_not_sent: "On a run, not sent",
   paid_directly: "Reimbursed directly",
+  direct_not_confirmed: "Held for direct payment",
+  reversal_held: "Held: bank reversal",
   company_card: "Company card",
   company_bill: "Billed to the company",
   advance: "From an advance",

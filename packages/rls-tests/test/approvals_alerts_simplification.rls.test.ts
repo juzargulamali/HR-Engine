@@ -8,6 +8,7 @@ import { COMPANY_AE, COMPANY_OTHER, createRecoveryFixtures, type Person } from "
 const db = new RlsTestDatabase();
 const fx = createRecoveryFixtures(db);
 const { newPerson, setClock, seedSessions, recalc, windows, requests, alerts } = fx;
+type Query = (sql: string, params?: unknown[]) => Promise<unknown>;
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 let ceo: Person, cto: Person, hr: Person, finance: Person, finEmp: Person, manager: Person, otherHr: Person;
@@ -266,36 +267,179 @@ describe("row 131: a Finance employee's own expense", () => {
     expect(await owed(x.claim_id)).toBeNull(); // payroll by default
   });
 
-  it("direct payment: held from payroll and other payments, proof is not payment, the same founder confirms once", async () => {
+  /** The private bucket stand-in: a proof counts only while its file is really there. */
+  const put = async (path: string) => { await db.seed(`insert into storage.buckets (id, name) values ('receipts', 'receipts') on conflict do nothing; insert into storage.objects (bucket_id, name) values ('receipts', '${path}')`); return path; };
+  const file = (p: Person, name: string) => put(`${COMPANY_AE}/${p.employeeId}/receipts/${name}.pdf`);
+  const proofOf = async (id: string) => (await one<{ id: string | null }>(`select proof_id as id from expense_direct_reservations where claim_id = '${id}' order by reserved_at desc limit 1`)).id!;
+  const held = async () => {
     const x = await claim();
     await value(ceo, "expense_founder_clear($1, $2)", [x.claim_id, x.version]);
     await value(finEmp, "expense_direct_reserve($1)", [x.claim_id]);
+    return x;
+  };
+  const prove = async (id: string, reference: string, name: string, replaces: string | null = null) =>
+    value<string>(finEmp, "expense_direct_proof($1, $2, $3, $4, null, $5)", [id, today, reference, await file(finEmp, name), replaces]);
+  const total = async (id: string) => (await one<{ t: string }>(`select total_amount as t from reimbursement_claims where id = '${id}'`)).t;
+  const readable = (who: Person, path: string) => value<boolean>(who, "expense_may_read_object($1)", [path]);
+
+  it("direct payment: held from payroll and other payments, proof is not payment, and the confirmation binds the exact proof", async () => {
+    const x = await held();
     expect(await owed(x.claim_id)).toBe("direct_not_confirmed");
-    const total = (await one<{ t: string }>(`select total_amount as t from reimbursement_claims where id = '${x.claim_id}'`)).t;
-    const proof = `${COMPANY_AE}/${finEmp.employeeId}/receipts/proof-${n}.pdf`;
-    await expect(value(finance, "expense_record_payment($1, $2, $3, 'AED', 'REF-1', null, $4)", [x.claim_id, today, total, `${COMPANY_AE}/${finance.employeeId}/receipts/p.pdf`])).rejects.toThrow(/held for a direct payment/);
-    await value(finEmp, "expense_direct_proof($1, $2, 'REF-1', $3, null)", [x.claim_id, today, proof]);
-    expect(await one(`select count(*)::int as n from expense_payments where claim_id = '${x.claim_id}'`)).toEqual({ n: 0 });
+    await expect(value(finance, "expense_record_payment($1, $2, $3, 'AED', 'REF-1', null, $4)", [x.claim_id, today, await total(x.claim_id), await file(finance, `rec-${n}`)])).rejects.toThrow(/held for a payment/);
+    // an upload that never arrived records nothing and leaves the hold
+    await expect(value(finEmp, "expense_direct_proof($1, $2, 'REF-1', $3, null)", [x.claim_id, today, `${COMPANY_AE}/${finEmp.employeeId}/receipts/lost-${n}.pdf`])).rejects.toThrow(/did not arrive/);
+    const first = await prove(x.claim_id, "REF-1", `one-${n}`);
+    expect(await prove2(x.claim_id, `one-${n}`)).toBe(first); // the same proof again after a lost answer
+    expect(await one(`select count(*)::int as n from notifications where payload ->> 'claim_id' = '${x.claim_id}' and user_id = '${ceo.userId}' and payload::text like '%payment proof is waiting%'`)).toEqual({ n: 1 });
+    const path = `${COMPANY_AE}/${finEmp.employeeId}/receipts/one-${n}.pdf`;
+    for (const who of [ceo, finance, finEmp]) expect(await readable(who, path), who.userId).toBe(true);
+    for (const who of [cto, hr, manager, otherHr]) expect(await readable(who, path)).toBe(false);
+    expect(await value(ceo, "expense_proof_path($1)", [first])).toBe(path);
+    expect(await value(cto, "expense_proof_path($1)", [first])).toBeNull();
+    expect(await mine(ceo, x.claim_id)).toMatchObject({ can_confirm: true, claimant_name: expect.any(String), reference: "REF-1", paid_on: today, proof_id: first, currency: "AED" });
+    // a different file and date under the SAME reference is a new revision: the screen that shows the old one cannot confirm
+    const second = await prove(x.claim_id, "REF-1", `two-${n}`, first);
+    await expect(value(finEmp, "expense_direct_proof($1, $2, 'REF-1', $3, null, $4)", [x.claim_id, today, await file(finEmp, `stale-${n}`), first])).rejects.toThrow(/proof changed/);
+    await expect(value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, first])).rejects.toThrow(/proof changed/);
+    expect(await one(`select count(*)::int as n from expense_direct_proofs where claim_id = '${x.claim_id}'`)).toEqual({ n: 2 });
+    for (const who of [finEmp, cto, finance]) await expect(value(who, "expense_direct_confirm($1, $2)", [x.claim_id, second])).rejects.toThrow(/not waiting for you/);
+    await expect(value(finance, "expense_direct_reconcile($1, true, 'Bank statement checked', $2)", [x.claim_id, second])).rejects.toThrow(/can still confirm/);
+    await db.seed(`delete from storage.objects where name like '%/two-${n}.pdf'`);
+    await expect(value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, second])).rejects.toThrow(/cannot be found/);
+    await put(`${COMPANY_AE}/${finEmp.employeeId}/receipts/two-${n}.pdf`);
     await expect(value(finEmp, "expense_direct_release($1, 'Nothing was paid at all')", [x.claim_id])).rejects.toThrow(/may have been paid/);
-    for (const who of [finEmp, cto, finance]) await expect(value(who, "expense_direct_confirm($1, 'REF-1')", [x.claim_id])).rejects.toThrow(/not waiting for you/);
-    await expect(value(finance, "expense_direct_reconcile($1, true, 'Bank statement checked')", [x.claim_id])).rejects.toThrow(/can still confirm/);
-    await expect(value(ceo, "expense_direct_confirm($1, 'REF-2')", [x.claim_id])).rejects.toThrow(/proof changed/);
-    expect(await value(ceo, "expense_direct_confirm($1, 'REF-1')", [x.claim_id])).toBe("confirmed");
-    expect(await value(ceo, "expense_direct_confirm($1, 'REF-1')", [x.claim_id])).toBe("confirmed");
+    expect(await value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, second])).toBe("confirmed");
+    expect(await value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, second])).toBe("confirmed");
     expect(await one(`select count(*)::int as n from expense_payments where claim_id = '${x.claim_id}' and reversed_at is null`)).toEqual({ n: 1 });
     expect(await owed(x.claim_id)).toBe("paid_directly");
   });
+  const prove2 = async (id: string, name: string) => value<string>(finEmp, "expense_direct_proof($1, $2, 'REF-1', $3, null, null)", [id, today, `${COMPANY_AE}/${finEmp.employeeId}/receipts/${name}.pdf`]);
 
-  it("a changed receipt voids the approval; with the approver gone, independent Finance reconciles", async () => {
-    const x = await claim();
-    await value(ceo, "expense_founder_clear($1, $2)", [x.claim_id, x.version]);
-    await value(finEmp, "expense_direct_reserve($1)", [x.claim_id]);
-    await value(finEmp, "expense_direct_proof($1, $2, 'REF-9', $3, null)", [x.claim_id, today, `${COMPANY_AE}/${finEmp.employeeId}/receipts/proof-b.pdf`]);
+  it("changed terms, an unsure transfer, lost Finance access and an approver who does not act each open the independent Finance route and no other", async () => {
+    const x = await held();
+    const proof = await prove(x.claim_id, "REF-9", `b-${n}`);
     await db.seed(`update reimbursement_claim_lines set receipt_file_path = receipt_file_path || '.replaced' where claim_id = '${x.claim_id}'`);
-    await expect(value(ceo, "expense_direct_confirm($1, 'REF-9')", [x.claim_id])).rejects.toThrow(/changed after you approved/);
-    await expect(value(finEmp, "expense_direct_reconcile($1, true, 'Bank statement checked')", [x.claim_id])).rejects.toThrow(/independent Finance/);
-    expect(await value(finance, "expense_direct_reconcile($1, true, 'Bank statement checked')", [x.claim_id])).toBe("confirmed");
+    await expect(value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, proof])).rejects.toThrow(/changed after you approved/);
+    await expect(value(finEmp, "expense_direct_reconcile($1, true, 'Bank statement checked', $2)", [x.claim_id, proof])).rejects.toThrow(/independent Finance/);
+    await expect(value(finance, "expense_direct_reconcile($1, true, 'Bank statement checked')", [x.claim_id])).rejects.toThrow(/proof changed/);
+    expect(await value(finance, "expense_direct_reconcile($1, true, 'Bank statement checked', $2)", [x.claim_id, proof])).toBe("confirmed");
+
+    // a cancelled or unknown transfer stays held: no "give back", no confirmation by the approver
+    const u = await held();
+    expect(await value(finEmp, "expense_direct_unsure($1, 'Transfer shows as cancelled, not sure')", [u.claim_id])).toBe("held");
+    await expect(value(finEmp, "expense_direct_release($1, 'Nothing was paid at all')", [u.claim_id])).rejects.toThrow(/may have been paid/);
+    expect(await owed(u.claim_id)).toBe("direct_not_confirmed");
+    expect(await mine(finance, u.claim_id)).toMatchObject({ can_reconcile: true, reconcile_reason: "unsure" });
+    expect(await value(finance, "expense_direct_reconcile($1, false, 'Bank shows no debit at all')", [u.claim_id])).toBe("released");
+    expect(await owed(u.claim_id)).toBeNull();
+
+    // the claimant loses Finance (cover removed): the liability stays visible and is settled by someone else
+    const y = await held();
+    const p2 = await prove(y.claim_id, "REF-10", `c-${n}`);
+    await db.seed(`update user_roles set revoked_at = now() where user_id = '${finEmp.userId}' and role = 'finance'`);
+    try {
+      await expect(prove(y.claim_id, "REF-10", `c2-${n}`, p2)).rejects.toThrow(/Finance access has changed/);
+      await expect(value(ceo, "expense_direct_confirm($1, $2)", [y.claim_id, p2])).rejects.toThrow(/Finance access has changed/);
+      expect(await owed(y.claim_id)).toBe("direct_not_confirmed");
+      expect(await mine(finance, y.claim_id)).toMatchObject({ can_reconcile: true, reconcile_reason: "claimant_authority" });
+      const z = await claim().catch(() => null);
+      if (z) await expect(value(finEmp, "expense_direct_reserve($1)", [z.claim_id])).rejects.toThrow(/Finance access has changed/);
+      expect(await value(finance, "expense_direct_reconcile($1, true, 'Bank statement checked', $2)", [y.claim_id, p2])).toBe("confirmed");
+    } finally {
+      await db.seed(`update user_roles set revoked_at = null where user_id = '${finEmp.userId}' and role = 'finance'`);
+    }
+
+    // the approver is eligible but has not acted for four working days: the named independent route opens, nobody is appointed
+    const w = await held();
+    const p3 = await prove(w.claim_id, "REF-11", `d-${n}`);
+    expect(await mine(finance, w.claim_id)).toMatchObject({ can_reconcile: false });
+    expect((await mine(finEmp, w.claim_id))!.finance_names).toBeTruthy();
+    await db.seed(`update expense_direct_reservations set proof_at = now() - interval '12 days' where claim_id = '${w.claim_id}'`);
+    expect(await mine(finance, w.claim_id)).toMatchObject({ can_reconcile: true, reconcile_reason: "approver_overdue" });
+    expect(await value(finance, "expense_direct_reconcile($1, true, 'Bank statement checked', $2)", [w.claim_id, p3])).toBe("confirmed");
+  });
+
+  it("a founder who prepared the allocation as Finance cover does not then clear it", async () => {
+    const x = await claim();
+    await db.seed(`update expense_allocations set allocated_by = '${ceo.userId}' where claim_id = '${x.claim_id}'`);
+    await expect(value(ceo, "expense_founder_clear($1, $2)", [x.claim_id, x.version])).rejects.toThrow(/usual separate checks/);
+    expect(await mine(ceo, x.claim_id)).toBeUndefined();
+    await db.seed(`update expense_allocations set allocated_by = null where claim_id = '${x.claim_id}'`);
+    await db.seed(`insert into expense_events (claim_id, action, actor, version) values ('${x.claim_id}', 'job identified', '${ceo.userId}', 1)`);
+    expect(await mine(ceo, x.claim_id)).toBeUndefined();
+  });
+
+  it("the payroll run and the direct hold taken at the same moment leave one route only, in either order", async () => {
+    let month = 0;
+    for (const first of ["reserve", "payroll"] as const) {
+      month += 1;
+      const x = await claim();
+      await value(ceo, "expense_founder_clear($1, $2)", [x.claim_id, x.version]);
+      const run_ = randomUUID();
+      await run(hr, "insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, 2033, $4)", [run_, COMPANY_AE, month, hr.userId]);
+      const generate = (q: Query) => q(`select count(*) from generate_payroll_export_lines($1)`, [run_]);
+      const reserve = (q: Query) => q(`select expense_direct_reserve($1)`, [x.claim_id]);
+      let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+      let holding!: () => void; const isHolding = new Promise<void>((r) => { holding = r; });
+      const a = db.asUserCommit((first === "reserve" ? finEmp : hr).userId, async (q) => { await (first === "reserve" ? reserve : generate)(q as Query); holding(); await gate; });
+      await isHolding;
+      const b = db.asUserCommit((first === "reserve" ? hr : finEmp).userId, async (q) => { await (first === "reserve" ? generate : reserve)(q as Query); }).then(() => "ok", (e: Error) => e.message);
+      let waited = false;
+      for (let i = 0; i < 100 && !waited; i++) {
+        waited = (await one<{ n: number }>("select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")).n > 0;
+        if (!waited) await new Promise((r) => setTimeout(r, 50));
+      }
+      open(); await a;
+      const second = await b;
+      expect(waited).toBe(true);
+      const lines = (await one<{ n: number }>(`select count(*)::int as n from payroll_export_lines where source_reference_id = '${x.claim_id}'`)).n;
+      const holds = (await one<{ n: number }>(`select count(*)::int as n from expense_direct_reservations where claim_id = '${x.claim_id}' and status = 'reserved'`)).n;
+      expect([lines, holds]).toEqual(first === "reserve" ? [0, 1] : [1, 0]);
+      if (first === "payroll") expect(second).toMatch(/already on a payroll run/);
+      expect(await one(`select count(*)::int as n from expense_allocations where claim_id = '${x.claim_id}'`)).toEqual({ n: 1 });
+    }
+  });
+
+  it("a bank reversal is held until a different Finance person checks it, then repaid by exactly one chosen route", async () => {
+    const x = await held();
+    const proof = await prove(x.claim_id, "REF-20", `r-${n}`);
+    await value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, proof]);
+    const pay = (await one<{ id: string; amount: string }>(`select id, amount from expense_payments where claim_id = '${x.claim_id}'`));
+    const prep = await newPerson(COMPANY_AE, "AE", ["finance"]);
+    await expect(value(finance, "expense_reverse_payment($1, 'Returned by the bank')", [pay.id])).rejects.toThrow(/Report it as a bank reversal/);
+    const report = (who: Person, amount: string | number, path: string) =>
+      value<string>(who, "expense_reversal_report($1, $2, $3, 'Bank returned the transfer', $4, null)", [pay.id, amount, today, path]);
+    await expect(report(hr, pay.amount, await file(hr, `rev1-${n}`))).rejects.toThrow(/Only Finance/);
+    const bank = await file(prep, `rev2-${n}`);
+    const rev = await report(prep, "10", bank);
+    expect(await report(prep, "10", bank)).toBe(rev); // sent twice, recorded once
+    expect(await owed(x.claim_id)).toBe("reversal_held");
+    expect(await value(ceo, "fss_collect($1)::text", [finEmp.employeeId]).catch(() => "")).not.toContain(x.claim_id);
+    await expect(value(finance, "expense_record_payment($1, $2, $3, 'AED', 'REF-AGAIN', null, $4)", [x.claim_id, today, pay.amount, await file(finance, `again-${n}`)])).rejects.toThrow(/held for a payment|already recorded/);
+    await expect(value(finance, "expense_reversal_repay($1, 'payroll')", [rev])).rejects.toThrow(/not confirmed/);
+    for (const who of [prep, finEmp, hr, ceo]) await expect(value(who, "expense_reversal_review($1, 'confirm', 'Statement line checked')", [rev])).rejects.toThrow(/did not report it/);
+    await expect(value(finance, "expense_reversal_review($1, 'confirm', 'Statement line checked')", [rev])).rejects.toThrow(/Only part/);
+    expect(await value(finance, "expense_reversal_review($1, 'hold', 'Only part came back so far')", [rev])).toBe("held_for_review");
+    expect(await owed(x.claim_id)).toBe("reversal_held");
+    // disputed: the payment stands and nothing becomes payable
+    expect(await value(finance, "expense_reversal_review($1, 'reject', 'Bank confirmed it arrived')", [rev])).toBe("rejected");
     expect(await owed(x.claim_id)).toBe("paid_directly");
+    await expect(value(finance, "expense_reversal_review($1, 'confirm', 'Statement line checked')", [rev])).rejects.toThrow(/already decided/);
+    const full = await report(prep, pay.amount, await file(prep, `rev3-${n}`));
+    expect(await value(finance, "expense_reversal_review($1, 'confirm', 'Statement shows the full return')", [full])).toBe("confirmed");
+    expect(await value(finance, "expense_reversal_review($1, 'confirm', 'Statement shows the full return')", [full])).toBe("confirmed");
+    expect(await owed(x.claim_id)).toBe("reversal_held"); // confirmed is still not payable
+    await expect(value(finEmp, "expense_reversal_repay($1, 'payroll')", [full])).rejects.toThrow(/other than the claimant/);
+    expect(await value(finance, "expense_reversal_repay($1, 'direct')", [full])).toBe("direct");
+    expect(await value(finance, "expense_reversal_repay($1, 'direct')", [full])).toBe("direct");
+    await expect(value(finance, "expense_reversal_repay($1, 'payroll')", [full])).rejects.toThrow(/already chosen/);
+    expect(await owed(x.claim_id)).toBe("direct_not_confirmed");
+    const again = await prove(x.claim_id, "REF-21", `r2-${n}`);
+    expect(await value(ceo, "expense_direct_confirm($1, $2)", [x.claim_id, again])).toBe("confirmed");
+    expect(await one(`select count(*)::int as n, count(*) filter (where reversed_at is null)::int as live, sum(amount) filter (where reversed_at is null)::text as paid from expense_payments where claim_id = '${x.claim_id}'`))
+      .toEqual({ n: 2, live: 1, paid: pay.amount });
+    expect(await one(`select count(*)::int as n from reimbursement_claims where id = '${x.claim_id}'`)).toEqual({ n: 1 });
+    expect(await value(ceo, "expense_proof_path($1)", [proof])).toContain(`/receipts/r-${n}`);
   });
 });
 

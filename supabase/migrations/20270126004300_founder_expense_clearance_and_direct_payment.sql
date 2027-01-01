@@ -40,6 +40,56 @@ create table if not exists public.expense_direct_reservations (
 create unique index if not exists uq_expense_direct_live on public.expense_direct_reservations (claim_id) where status in ('reserved', 'proof_recorded');
 alter table public.expense_direct_reservations enable row level security;
 revoke all on table public.expense_direct_reservations from public, anon, authenticated;
+alter table public.expense_direct_reservations add column if not exists proof_id uuid;
+alter table public.expense_direct_reservations add column if not exists doubt_note text;
+alter table public.expense_direct_reservations add column if not exists doubt_at timestamptz;
+
+-- Every proof ever recorded, one row per revision. The reservation points at the current one; earlier ones are kept.
+create table if not exists public.expense_direct_proofs (
+  id                uuid primary key default gen_random_uuid(),
+  reservation_id    uuid not null references public.expense_direct_reservations(id),
+  claim_id          uuid not null references public.expense_items(claim_id),
+  paid_on           date not null,
+  amount            numeric(14,3) not null,
+  currency          text not null,
+  payee_employee_id uuid not null references public.employees(id),
+  reference         text not null,
+  evidence_path     text not null,
+  evidence_sha256   text,
+  recorded_by       uuid not null references auth.users(id),
+  recorded_at       timestamptz not null default now()
+);
+create index if not exists idx_expense_direct_proofs_claim on public.expense_direct_proofs (claim_id);
+alter table public.expense_direct_proofs enable row level security;
+revoke all on table public.expense_direct_proofs from public, anon, authenticated;
+
+-- A bank reversal of a direct payment: reported, checked by a different Finance person, then one repayment route. The payment and its
+-- history stay; the claim is held (paid by nothing) until a route is chosen.
+create table if not exists public.expense_payment_reversals (
+  id              uuid primary key default gen_random_uuid(),
+  claim_id        uuid not null references public.expense_items(claim_id),
+  payment_id      uuid not null references public.expense_payments(id),
+  amount          numeric(14,3) not null check (amount > 0),
+  currency        text not null,
+  reversed_on     date not null,
+  reason          text not null,
+  evidence_path   text not null,
+  evidence_sha256 text,
+  prepared_by     uuid not null references auth.users(id),
+  prepared_at     timestamptz not null default now(),
+  status          text not null default 'reported' check (status in ('reported', 'held_for_review', 'confirmed', 'rejected')),
+  decided_by      uuid references auth.users(id),
+  decided_at      timestamptz,
+  decision_note   text,
+  route           text check (route in ('payroll', 'direct')),
+  routed_by       uuid references auth.users(id),
+  routed_at       timestamptz
+);
+create unique index if not exists uq_expense_reversal_open on public.expense_payment_reversals (payment_id)
+  where status in ('reported', 'held_for_review') or (status = 'confirmed' and route is null);
+create index if not exists idx_expense_reversals_claim on public.expense_payment_reversals (claim_id);
+alter table public.expense_payment_reversals enable row level security;
+revoke all on table public.expense_payment_reversals from public, anon, authenticated;
 
 -- Everything the approval depends on. Any material change, even at the same amount, gives a different value.
 create or replace function public.expense_claim_snapshot(p_claim uuid) returns text
@@ -47,7 +97,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select md5(jsonb_build_object(
     'claim', (select jsonb_build_array(c.employee_id, c.total_amount, c.currency) from public.reimbursement_claims c where c.id = p_claim),
     'item', (select jsonb_build_array(i.company_id, i.employee_id, i.recorded_by, i.incurred_by, i.paid_by, i.expense_date, i.category, i.purpose, i.kind, i.project_id,
-                                      i.job_reference, i.orig_amount, i.orig_currency, i.fx_rate, i.receipt_sha256) from public.expense_items i where i.claim_id = p_claim),
+                                      i.job_reference, i.orig_amount, i.orig_currency, i.fx_rate, i.fx_source, i.fx_date, i.receipt_sha256, i.missing_receipt_reason,
+                                      i.original_required, i.original_received_at, i.linked_claim_id) from public.expense_items i where i.claim_id = p_claim),
     'lines', (select jsonb_agg(to_jsonb(l) - 'created_at' order by l.id) from public.reimbursement_claim_lines l where l.claim_id = p_claim),
     'parts', (select jsonb_agg(jsonb_build_array(a.seq, a.project_id, a.amount, a.covers) order by a.seq) from public.expense_allocations a where a.claim_id = p_claim),
     'evidence', (select jsonb_agg(jsonb_build_array(v.file_path, v.file_sha256) order by v.added_at, v.id) from public.expense_evidence v where v.claim_id = p_claim)
@@ -68,6 +119,11 @@ begin
   if i.stage not in ('waiting_review', 'waiting_finance') then return 'not_waiting'; end if;
   if i.recorded_by <> e.user_id or i.incurred_by <> i.employee_id then return 'entered_for_someone_else'; end if;
   if i.paid_by <> 'employee' then return 'not_own_money'; end if;
+  -- whoever prepared the allocation, converted the amount or named the job (also as Finance cover) does not clear it
+  if exists (select 1 from public.expense_allocations a where a.claim_id = p_claim and a.allocated_by = p_user)
+     or exists (select 1 from public.expense_events v where v.claim_id = p_claim and v.actor = p_user and v.action in ('split', 'converted', 'project amount recorded', 'job identified')) then
+    return 'prepared_by_them';
+  end if;
   if i.founder_required then return 'needs_exception'; end if;
   if (select count(*) from public.expense_allocations a where a.claim_id = p_claim) <> 1 then return 'split'; end if;
   select default_currency into v_payable from public.companies where id = i.company_id;
@@ -132,6 +188,40 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 revoke all on function public._expense_reserved(uuid) from public, anon, authenticated;
 
+-- Held for direct payment, or held because a bank reversal is not settled: nothing else may pay it.
+create or replace function public._expense_reversal_open(p_claim uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.expense_payment_reversals v where v.claim_id = p_claim and (v.status in ('reported', 'held_for_review') or (v.status = 'confirmed' and v.route is null)))
+$$;
+revoke all on function public._expense_reversal_open(uuid) from public, anon, authenticated;
+create or replace function public._expense_held(p_claim uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$ select public._expense_reserved(p_claim) or public._expense_reversal_open(p_claim) $$;
+revoke all on function public._expense_held(uuid) from public, anon, authenticated;
+
+-- Is the stored proof still there? (private bucket, or the confirmed Microsoft copy)
+create or replace function public._expense_proof_present(p_path text) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select p_path is not null and (exists (select 1 from storage.objects o where o.bucket_id = 'receipts' and o.name = p_path)
+      or exists (select 1 from public.file_private_refs f where f.family = 'hr_receipt' and f.state = 'confirmed' and f.record_id::text = substring(p_path from '/receipts/([0-9a-f-]{36})-')))
+$$;
+revoke all on function public._expense_proof_present(text) from public, anon, authenticated;
+
+-- The claimant must still be Finance of the company to act on their own direct payment.
+create or replace function public._expense_claimant_finance(p_claim uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select public.expense_is_finance(e.user_id, i.company_id) from public.expense_items i join public.employees e on e.id = i.employee_id where i.claim_id = p_claim), false)
+$$;
+revoke all on function public._expense_claimant_finance(uuid) from public, anon, authenticated;
+
+-- Finance people of the company other than the claimant: the named independent route.
+create or replace function public._expense_independent_finance(p_claim uuid, p_not uuid default null) returns setof uuid
+language sql stable security definer set search_path = public, pg_temp as $$
+  select distinct r.user_id from public.expense_items i join public.employees e on e.id = i.employee_id
+    join public.user_roles r on r.role = 'finance' and r.revoked_at is null
+   where i.claim_id = p_claim and r.user_id is distinct from e.user_id and r.user_id is distinct from p_not and public.expense_is_finance(r.user_id, i.company_id)
+$$;
+revoke all on function public._expense_independent_finance(uuid, uuid) from public, anon, authenticated;
+
 create or replace function public.expense_direct_reserve(p_claim uuid) returns uuid
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare c public.reimbursement_claims%rowtype; e public.employees%rowtype; v_clear uuid; v_id uuid;
@@ -142,6 +232,8 @@ begin
   if c.id is null or e.user_id is distinct from auth.uid() then raise exception 'Only the person who is owed can start this.' using errcode = '42501'; end if;
   select id into v_id from public.expense_direct_reservations where claim_id = p_claim and status in ('reserved', 'proof_recorded');
   if v_id is not null then return v_id; end if;
+  if not public._expense_claimant_finance(p_claim) then raise exception 'Your Finance access has changed, so this is paid through payroll.' using errcode = '42501', hint = 'claimant_not_finance'; end if;
+  if public._expense_reversal_open(p_claim) then raise exception 'A bank reversal is being checked. Nothing is paid until it is settled.' using errcode = '23514', hint = 'reversal_open'; end if;
   v_clear := public._expense_live_clearance(p_claim);
   if v_clear is null then raise exception 'Direct payment is available only while the manager''s approval of this exact expense holds. It is paid through payroll.' using errcode = '23514', hint = 'no_live_clearance'; end if;
   if exists (select 1 from public.payroll_export_lines l where l.source_reference_type = 'reimbursement_claim' and l.source_reference_id = p_claim) then
@@ -155,9 +247,10 @@ end $$;
 revoke all on function public.expense_direct_reserve(uuid) from public, anon;
 grant execute on function public.expense_direct_reserve(uuid) to authenticated;
 
-create or replace function public.expense_direct_proof(p_claim uuid, p_paid_on date, p_reference text, p_evidence_path text, p_evidence_sha256 text) returns text
+-- p_replaces is the proof the person had on screen (null for the first one), so a stale tab cannot overwrite a newer proof.
+create or replace function public.expense_direct_proof(p_claim uuid, p_paid_on date, p_reference text, p_evidence_path text, p_evidence_sha256 text, p_replaces uuid default null) returns uuid
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare r public.expense_direct_reservations%rowtype; c public.reimbursement_claims%rowtype; e public.employees%rowtype; v_founder uuid;
+declare r public.expense_direct_reservations%rowtype; c public.reimbursement_claims%rowtype; e public.employees%rowtype; v_founder uuid; v_id uuid;
 begin
   perform public._exp_require_session();
   select * into c from public.reimbursement_claims where id = p_claim for update;
@@ -165,21 +258,30 @@ begin
   if c.id is null or e.user_id is distinct from auth.uid() then raise exception 'Only the person who is owed records this.' using errcode = '42501'; end if;
   select * into r from public.expense_direct_reservations where claim_id = p_claim and status in ('reserved', 'proof_recorded') for update;
   if r.id is null then raise exception 'Start the direct payment first. Reload the page.' using errcode = '55000'; end if;
+  -- the same proof sent again after a lost answer: nothing new is recorded and nobody is told twice
+  if r.proof_id is not null and r.evidence_path = p_evidence_path and r.reference = btrim(coalesce(p_reference, '')) and r.paid_on = p_paid_on then return r.proof_id; end if;
+  if not public._expense_claimant_finance(p_claim) then
+    raise exception 'Your Finance access has changed. The payment stays held; independent Finance settles it.' using errcode = '42501', hint = 'claimant_not_finance';
+  end if;
   if c.total_amount is distinct from r.amount or c.currency is distinct from r.currency or public._expense_live_clearance(p_claim) is distinct from r.clearance_id then
     raise exception 'The expense changed after it was reserved. Do not pay it. An independent Finance person must reconcile it.' using errcode = '23514', hint = 'direct_changed';
   end if;
+  if r.proof_id is distinct from p_replaces then raise exception 'The proof changed since you opened it. Reload and check it again.' using errcode = 'P0001', hint = 'direct_proof_changed'; end if;
   if p_paid_on is null or p_paid_on > public.leave_local_today((select country_code from public.companies where id = e.company_id)) then raise exception 'Enter the date it was paid; it cannot be in the future.' using errcode = '22023'; end if;
   if coalesce(length(btrim(p_reference)), 0) < 3 then raise exception 'Give the bank or payment reference.' using errcode = '22023'; end if;
   perform public._exp_own_file(p_claim, p_evidence_path, p_evidence_sha256, 'Attach the proof of payment (bank confirmation or signed receipt of cash).');
-  update public.expense_direct_reservations set status = 'proof_recorded', paid_on = p_paid_on, reference = btrim(p_reference), evidence_path = p_evidence_path,
+  if not public._expense_proof_present(p_evidence_path) then raise exception 'The file did not arrive. Attach it again; nothing was recorded.' using errcode = '22023', hint = 'proof_missing'; end if;
+  insert into public.expense_direct_proofs (reservation_id, claim_id, paid_on, amount, currency, payee_employee_id, reference, evidence_path, evidence_sha256, recorded_by)
+    values (r.id, p_claim, p_paid_on, r.amount, r.currency, c.employee_id, btrim(p_reference), p_evidence_path, p_evidence_sha256, auth.uid()) returning id into v_id;
+  update public.expense_direct_reservations set status = 'proof_recorded', proof_id = v_id, paid_on = p_paid_on, reference = btrim(p_reference), evidence_path = p_evidence_path,
          evidence_sha256 = p_evidence_sha256, proof_at = now() where id = r.id;
   perform public._exp_log(p_claim, 'payment proof recorded', btrim(p_reference));
   select founder_id into v_founder from public.expense_founder_clearances where id = r.clearance_id;
   perform public._exp_notify(array[v_founder], p_claim, 'A payment proof is waiting for your confirmation.');
-  return 'proof_recorded';
+  return v_id;
 end $$;
-revoke all on function public.expense_direct_proof(uuid, date, text, text, text) from public, anon;
-grant execute on function public.expense_direct_proof(uuid, date, text, text, text) to authenticated;
+revoke all on function public.expense_direct_proof(uuid, date, text, text, text, uuid) from public, anon;
+grant execute on function public.expense_direct_proof(uuid, date, text, text, text, uuid) to authenticated;
 
 -- May the approver of this reservation still confirm it?
 create or replace function public._expense_confirmer_ok(p_claim uuid, p_founder uuid) returns boolean
@@ -188,6 +290,24 @@ language sql stable security definer set search_path = public, pg_temp as $$
      join public.employees m on m.id = e.manager_id where i.claim_id = p_claim and m.user_id = p_founder and e.user_id is distinct from p_founder)
 $$;
 revoke all on function public._expense_confirmer_ok(uuid, uuid) from public, anon, authenticated;
+
+-- Why independent Finance may settle this one (null = it stays with the approver). Nobody is appointed: the route opens.
+create or replace function public._expense_reconcile_reason(p_reservation uuid) returns text
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare r public.expense_direct_reservations%rowtype; v_founder uuid; v_country text;
+begin
+  select * into r from public.expense_direct_reservations where id = p_reservation and status in ('reserved', 'proof_recorded');
+  if r.id is null then return null; end if;
+  select founder_id into v_founder from public.expense_founder_clearances where id = r.clearance_id;
+  if not public._expense_confirmer_ok(r.claim_id, v_founder) then return 'approver_unavailable'; end if;
+  if public._expense_live_clearance(r.claim_id) is distinct from r.clearance_id then return 'claim_changed'; end if;
+  if not public._expense_claimant_finance(r.claim_id) then return 'claimant_authority'; end if;
+  if r.doubt_at is not null then return 'unsure'; end if;
+  select c.country_code into v_country from public.expense_items i join public.companies c on c.id = i.company_id where i.claim_id = r.claim_id;
+  if r.status = 'proof_recorded' and public.hr_working_days_between(v_country, r.proof_at, now()) >= 4 then return 'approver_overdue'; end if;
+  return null;
+end $$;
+revoke all on function public._expense_reconcile_reason(uuid) from public, anon, authenticated;
 
 create or replace function public._expense_direct_close(p_reservation uuid, p_note text) returns uuid
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -206,7 +326,7 @@ begin
 end $$;
 revoke all on function public._expense_direct_close(uuid, text) from public, anon, authenticated;
 
-create or replace function public.expense_direct_confirm(p_claim uuid, p_reference text) returns text
+create or replace function public.expense_direct_confirm(p_claim uuid, p_proof uuid) returns text
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare r public.expense_direct_reservations%rowtype; v_founder uuid;
 begin
@@ -217,19 +337,24 @@ begin
   if r.id is null or v_founder is distinct from auth.uid() or not public._expense_confirmer_ok(p_claim, auth.uid()) then
     raise exception 'This payment is not waiting for you.' using errcode = '42501';
   end if;
-  if r.status = 'confirmed' then return 'confirmed'; end if;
+  if r.status = 'confirmed' and r.proof_id is not distinct from p_proof then return 'confirmed'; end if;
   if r.status <> 'proof_recorded' then raise exception 'There is no payment proof to confirm. Reload the page.' using errcode = '55000'; end if;
-  if p_reference is distinct from r.reference then raise exception 'The proof changed after you opened it. Reload and check it again.' using errcode = 'P0001', hint = 'direct_proof_changed'; end if;
+  if p_proof is distinct from r.proof_id then raise exception 'The proof changed after you opened it. Reload and check it again.' using errcode = 'P0001', hint = 'direct_proof_changed'; end if;
   if public._expense_live_clearance(p_claim) is distinct from r.clearance_id then
     raise exception 'The expense changed after you approved it. An independent Finance person must reconcile this payment.' using errcode = '23514', hint = 'direct_changed';
   end if;
+  if not public._expense_claimant_finance(p_claim) then
+    raise exception 'The claimant''s Finance access has changed. An independent Finance person must reconcile this payment.' using errcode = '23514', hint = 'claimant_not_finance';
+  end if;
+  if r.doubt_at is not null then raise exception 'The claimant is not sure it was paid. An independent Finance person must reconcile it.' using errcode = '23514', hint = 'direct_unsure'; end if;
+  if not public._expense_proof_present(r.evidence_path) then raise exception 'The proof file cannot be found. Ask for it to be attached again; nothing was confirmed.' using errcode = '23514', hint = 'proof_missing'; end if;
   perform public._expense_direct_close(r.id, 'Confirmed by the approving manager');
   return 'confirmed';
 end $$;
-revoke all on function public.expense_direct_confirm(uuid, text) from public, anon;
-grant execute on function public.expense_direct_confirm(uuid, text) to authenticated;
+revoke all on function public.expense_direct_confirm(uuid, uuid) from public, anon;
+grant execute on function public.expense_direct_confirm(uuid, uuid) to authenticated;
 
--- Before any proof: the claimant gives the reservation back, saying it was not paid, and payroll takes it again.
+-- Only "I never sent it", before any proof: payroll takes it again. Anything else stays held for independent Finance.
 create or replace function public.expense_direct_release(p_claim uuid, p_reason text) returns text
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare r public.expense_direct_reservations%rowtype; e public.employees%rowtype;
@@ -239,19 +364,40 @@ begin
   select * into r from public.expense_direct_reservations where claim_id = p_claim and status in ('reserved', 'proof_recorded') for update;
   select x.* into e from public.employees x join public.expense_items i on i.employee_id = x.id where i.claim_id = p_claim;
   if r.id is null or e.user_id is distinct from auth.uid() then raise exception 'There is nothing of yours to give back. Reload the page.' using errcode = '42501'; end if;
-  if r.status <> 'reserved' then raise exception 'A payment proof was recorded, so it may have been paid. It is not returned to payroll; the approver or independent Finance decides.' using errcode = '55000', hint = 'direct_maybe_paid'; end if;
-  if char_length(btrim(coalesce(p_reason, ''))) < 10 then raise exception 'Confirm that nothing was paid, and why (at least 10 characters).' using errcode = '22023'; end if;
+  if r.status <> 'reserved' or r.doubt_at is not null then raise exception 'It may have been paid. It is not returned to payroll; the approver or independent Finance decides.' using errcode = '55000', hint = 'direct_maybe_paid'; end if;
+  if not public._expense_claimant_finance(p_claim) then raise exception 'Your Finance access has changed. Independent Finance settles it.' using errcode = '42501', hint = 'claimant_not_finance'; end if;
+  if char_length(btrim(coalesce(p_reason, ''))) < 10 then raise exception 'Confirm that nothing was sent, and why (at least 10 characters).' using errcode = '22023'; end if;
   update public.expense_direct_reservations set status = 'released', closed_by = auth.uid(), closed_at = now(), close_note = left(btrim(p_reason), 500) where id = r.id;
-  perform public._exp_log(p_claim, 'direct payment given back', p_reason);
+  perform public._exp_log(p_claim, 'direct payment given back: never sent', p_reason);
   return 'released';
 end $$;
 revoke all on function public.expense_direct_release(uuid, text) from public, anon;
 grant execute on function public.expense_direct_release(uuid, text) to authenticated;
 
--- Approver gone or the expense changed: an independent Finance person of the company (not the claimant) settles what really happened.
-create or replace function public.expense_direct_reconcile(p_claim uuid, p_paid boolean, p_reason text) returns text
+-- A transfer was started, cancelled, returned or is unknown: it stays held and independent Finance is told.
+create or replace function public.expense_direct_unsure(p_claim uuid, p_reason text) returns text
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare r public.expense_direct_reservations%rowtype; e public.employees%rowtype; v_founder uuid; v_company uuid;
+declare r public.expense_direct_reservations%rowtype; e public.employees%rowtype;
+begin
+  perform public._exp_require_session();
+  perform 1 from public.reimbursement_claims where id = p_claim for update;
+  select * into r from public.expense_direct_reservations where claim_id = p_claim and status in ('reserved', 'proof_recorded') for update;
+  select x.* into e from public.employees x join public.expense_items i on i.employee_id = x.id where i.claim_id = p_claim;
+  if r.id is null or e.user_id is distinct from auth.uid() then raise exception 'There is no held payment of yours. Reload the page.' using errcode = '42501'; end if;
+  if r.doubt_at is not null then return 'held'; end if;
+  if char_length(btrim(coalesce(p_reason, ''))) < 10 then raise exception 'Say what happened to the transfer (at least 10 characters).' using errcode = '22023'; end if;
+  update public.expense_direct_reservations set doubt_at = now(), doubt_note = left(btrim(p_reason), 500) where id = r.id;
+  perform public._exp_log(p_claim, 'direct payment status unknown', p_reason);
+  perform public._exp_notify(array(select public._expense_independent_finance(p_claim)), p_claim, 'A direct payment needs an independent check.');
+  return 'held';
+end $$;
+revoke all on function public.expense_direct_unsure(uuid, text) from public, anon;
+grant execute on function public.expense_direct_unsure(uuid, text) to authenticated;
+
+-- An independent Finance person of the company (never the claimant) settles what really happened, against the proof they opened.
+create or replace function public.expense_direct_reconcile(p_claim uuid, p_paid boolean, p_reason text, p_proof uuid default null) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare r public.expense_direct_reservations%rowtype; e public.employees%rowtype; v_company uuid;
 begin
   perform public._exp_require_session();
   perform 1 from public.reimbursement_claims where id = p_claim for update;
@@ -261,13 +407,13 @@ begin
   if r.id is null or e.user_id is not distinct from auth.uid() or not public.expense_is_finance(auth.uid(), v_company) then
     raise exception 'An independent Finance person of this company reconciles it.' using errcode = '42501';
   end if;
-  select founder_id into v_founder from public.expense_founder_clearances where id = r.clearance_id;
-  if public._expense_confirmer_ok(p_claim, v_founder) and public._expense_live_clearance(p_claim) is not distinct from r.clearance_id then
-    raise exception 'The approving manager can still confirm this, so it stays with them.' using errcode = '55000', hint = 'direct_confirmer_available';
-  end if;
+  if public._expense_reconcile_reason(r.id) is null then raise exception 'The approving manager can still confirm this, so it stays with them.' using errcode = '55000', hint = 'direct_confirmer_available'; end if;
+  if p_proof is distinct from r.proof_id then raise exception 'The proof changed after you opened it. Reload and check it again.' using errcode = 'P0001', hint = 'direct_proof_changed'; end if;
   if char_length(btrim(coalesce(p_reason, ''))) < 10 then raise exception 'Record what you checked (at least 10 characters).' using errcode = '22023'; end if;
+  if p_paid is null then raise exception 'Say whether it was paid.' using errcode = '22023'; end if;
   if p_paid then
     if r.status <> 'proof_recorded' then raise exception 'There is no payment proof to record as paid.' using errcode = '55000'; end if;
+    if not public._expense_proof_present(r.evidence_path) then raise exception 'The proof file cannot be found, so it is not recorded as paid.' using errcode = '23514', hint = 'proof_missing'; end if;
     perform public._expense_direct_close(r.id, left(btrim(p_reason), 500));
     return 'confirmed';
   end if;
@@ -275,20 +421,151 @@ begin
   perform public._exp_log(p_claim, 'direct payment reconciled as not paid', p_reason);
   return 'released';
 end $$;
-revoke all on function public.expense_direct_reconcile(uuid, boolean, text) from public, anon;
-grant execute on function public.expense_direct_reconcile(uuid, boolean, text) to authenticated;
+revoke all on function public.expense_direct_reconcile(uuid, boolean, text, uuid) from public, anon;
+grant execute on function public.expense_direct_reconcile(uuid, boolean, text, uuid) to authenticated;
 
--- A reserved expense reaches no payroll run and no other direct payment.
+-- ---------------------------------------------------------------------------
+-- Bank reversal of a direct payment.
+-- ---------------------------------------------------------------------------
+create or replace function public.expense_reversal_report(p_payment uuid, p_amount numeric, p_reversed_on date, p_reason text, p_evidence_path text, p_evidence_sha256 text) returns uuid
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare p public.expense_payments%rowtype; i public.expense_items%rowtype; v_id uuid;
+begin
+  perform public._exp_require_session();
+  select * into p from public.expense_payments where id = p_payment;
+  perform 1 from public.reimbursement_claims where id = p.claim_id for update;
+  select * into i from public.expense_items where claim_id = p.claim_id;
+  if p.id is null or not public.expense_is_finance(auth.uid(), i.company_id) then raise exception 'Only Finance of this company reports a bank reversal.' using errcode = '42501'; end if;
+  if not exists (select 1 from public.expense_direct_reservations r where r.payment_id = p.id) then raise exception 'This payment is not a direct payment of this kind.' using errcode = '23514', hint = 'not_direct'; end if;
+  select id into v_id from public.expense_payment_reversals v where v.payment_id = p.id and (v.status in ('reported', 'held_for_review') or (v.status = 'confirmed' and v.route is null));
+  if v_id is not null then return v_id; end if;
+  if p.reversed_at is not null then raise exception 'This payment is already reversed.' using errcode = '23514'; end if;
+  if p_amount is null or p_amount <= 0 or p_amount > p.amount then raise exception 'Enter the amount the bank reversed, up to % %.', p.currency, p.amount using errcode = '22023'; end if;
+  if p_reversed_on is null or p_reversed_on < p.paid_on then raise exception 'Enter the date the bank reversed it.' using errcode = '22023'; end if;
+  if char_length(btrim(coalesce(p_reason, ''))) < 10 then raise exception 'Say what the bank reported (at least 10 characters).' using errcode = '22023'; end if;
+  perform public._exp_own_file(p.claim_id, p_evidence_path, p_evidence_sha256, 'Attach the bank evidence of the reversal.');
+  if not public._expense_proof_present(p_evidence_path) then raise exception 'The file did not arrive. Attach it again; nothing was recorded.' using errcode = '22023', hint = 'proof_missing'; end if;
+  insert into public.expense_payment_reversals (claim_id, payment_id, amount, currency, reversed_on, reason, evidence_path, evidence_sha256, prepared_by)
+    values (p.claim_id, p.id, p_amount, p.currency, p_reversed_on, left(btrim(p_reason), 500), p_evidence_path, p_evidence_sha256, auth.uid()) returning id into v_id;
+  perform public._exp_log(p.claim_id, 'bank reversal reported', p_reason);
+  perform public._exp_notify(array(select public._expense_independent_finance(p.claim_id, auth.uid())), p.claim_id, 'A bank reversal is waiting for your check.');
+  return v_id;
+end $$;
+revoke all on function public.expense_reversal_report(uuid, numeric, date, text, text, text) from public, anon;
+grant execute on function public.expense_reversal_report(uuid, numeric, date, text, text, text) to authenticated;
+
+-- p_outcome: 'confirm' (the whole payment came back), 'reject' (the payment stands) or 'hold' (unclear or only part: manual review).
+create or replace function public.expense_reversal_review(p_reversal uuid, p_outcome text, p_note text) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare v public.expense_payment_reversals%rowtype; i public.expense_items%rowtype; p public.expense_payments%rowtype; v_claimant uuid;
+begin
+  perform public._exp_require_session();
+  select * into v from public.expense_payment_reversals where id = p_reversal;
+  perform 1 from public.reimbursement_claims where id = v.claim_id for update;
+  select * into v from public.expense_payment_reversals where id = p_reversal for update;
+  select * into i from public.expense_items where claim_id = v.claim_id;
+  select user_id into v_claimant from public.employees where id = i.employee_id;
+  if v.id is null or not public.expense_is_finance(auth.uid(), i.company_id) or auth.uid() is not distinct from v_claimant or auth.uid() = v.prepared_by then
+    raise exception 'A Finance person who is not the claimant and did not report it checks a reversal.' using errcode = '42501';
+  end if;
+  if p_outcome not in ('confirm', 'reject', 'hold') or p_outcome is null then raise exception 'Choose what the bank evidence shows.' using errcode = '22023'; end if;
+  if v.decided_by = auth.uid() and v.status = (case p_outcome when 'confirm' then 'confirmed' when 'reject' then 'rejected' else 'held_for_review' end) then return v.status; end if;
+  if v.status not in ('reported', 'held_for_review') then raise exception 'This reversal was already decided. Reload the page.' using errcode = '55000'; end if;
+  if char_length(btrim(coalesce(p_note, ''))) < 10 then raise exception 'Record what you checked (at least 10 characters).' using errcode = '22023'; end if;
+  select * into p from public.expense_payments where id = v.payment_id for update;
+  if p_outcome = 'confirm' then
+    if v.amount <> p.amount then raise exception 'Only part was reported as reversed. Keep it held for manual review.' using errcode = '23514', hint = 'partial_reversal'; end if;
+    if not public._expense_proof_present(v.evidence_path) then raise exception 'The bank evidence cannot be found. Nothing was confirmed.' using errcode = '23514', hint = 'proof_missing'; end if;
+    update public.expense_payment_reversals set status = 'confirmed', decided_by = auth.uid(), decided_at = now(), decision_note = left(btrim(p_note), 500) where id = v.id;
+    update public.expense_payments set reversed_at = now(), reversed_by = auth.uid(), reversal_reason = left(v.reason, 300) where id = p.id;
+    perform public._exp_log(v.claim_id, 'bank reversal confirmed', p_note);
+    return 'confirmed';
+  end if;
+  update public.expense_payment_reversals set status = case p_outcome when 'reject' then 'rejected' else 'held_for_review' end, decided_by = auth.uid(), decided_at = now(),
+         decision_note = left(btrim(p_note), 500) where id = v.id;
+  perform public._exp_log(v.claim_id, case p_outcome when 'reject' then 'bank reversal not confirmed' else 'bank reversal held for manual review' end, p_note);
+  return case p_outcome when 'reject' then 'rejected' else 'held_for_review' end;
+end $$;
+revoke all on function public.expense_reversal_review(uuid, text, text) from public, anon;
+grant execute on function public.expense_reversal_review(uuid, text, text) to authenticated;
+
+-- After confirmation: choose one way to pay it again. Nothing is paid here, and no second expense is made.
+create or replace function public.expense_reversal_repay(p_reversal uuid, p_route text) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare v public.expense_payment_reversals%rowtype; i public.expense_items%rowtype; c public.reimbursement_claims%rowtype; v_claimant uuid; v_clear uuid;
+begin
+  perform public._exp_require_session();
+  select * into v from public.expense_payment_reversals where id = p_reversal;
+  select * into c from public.reimbursement_claims where id = v.claim_id for update;
+  select * into v from public.expense_payment_reversals where id = p_reversal for update;
+  select * into i from public.expense_items where claim_id = v.claim_id;
+  select user_id into v_claimant from public.employees where id = i.employee_id;
+  if v.id is null or not public.expense_is_finance(auth.uid(), i.company_id) or auth.uid() is not distinct from v_claimant then
+    raise exception 'A Finance person other than the claimant chooses how it is paid again.' using errcode = '42501';
+  end if;
+  if p_route is null or p_route not in ('payroll', 'direct') then raise exception 'Choose payroll or a direct payment.' using errcode = '22023'; end if;
+  if v.route is not null then
+    if v.route = p_route then return v.route; end if;
+    raise exception 'A repayment route was already chosen.' using errcode = '55000', hint = 'already_routed';
+  end if;
+  if v.status <> 'confirmed' then raise exception 'The reversal is not confirmed, so nothing is paid again.' using errcode = '23514'; end if;
+  if exists (select 1 from public.expense_payments x where x.claim_id = v.claim_id and x.reversed_at is null)
+     or exists (select 1 from public.payroll_export_lines l where l.source_reference_type = 'reimbursement_claim' and l.source_reference_id = v.claim_id) then
+    raise exception 'This expense is already paid or on a payroll run.' using errcode = '23514';
+  end if;
+  if p_route = 'direct' then
+    v_clear := public._expense_live_clearance(v.claim_id);
+    if v_clear is null or not public._expense_claimant_finance(v.claim_id) then raise exception 'A direct payment is not available for this expense any more. Choose payroll.' using errcode = '23514', hint = 'no_live_clearance'; end if;
+  end if;
+  update public.expense_payment_reversals set route = p_route, routed_by = auth.uid(), routed_at = now() where id = v.id;
+  if p_route = 'direct' then
+    insert into public.expense_direct_reservations (claim_id, clearance_id, amount, currency, reserved_by) values (v.claim_id, v_clear, c.total_amount, c.currency, v_claimant);
+  end if;
+  perform public._exp_log(v.claim_id, 'repayment route chosen after reversal', p_route);
+  perform public._exp_notify(array[v_claimant], v.claim_id, case p_route when 'payroll' then 'Your reversed expense payment will be paid through payroll.' else 'Your reversed expense payment is held for a new direct payment.' end);
+  return p_route;
+end $$;
+revoke all on function public.expense_reversal_repay(uuid, text) from public, anon;
+grant execute on function public.expense_reversal_repay(uuid, text) to authenticated;
+
+-- Row 118's record correction stays for payments Finance recorded itself. A confirmed direct payment is only reversed through the report above.
+create or replace function public.expense_reverse_payment(p_payment uuid, p_reason text) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare p public.expense_payments%rowtype; e public.employees%rowtype;
+begin
+  perform public._exp_require_session();
+  select * into p from public.expense_payments where id = p_payment for update;
+  select * into e from public.employees where id = p.payee_employee_id;
+  if p.id is null or not public.expense_is_finance(auth.uid(), e.company_id) or e.user_id is not distinct from auth.uid() then raise exception 'Only another Finance person of this company reverses it.' using errcode = '42501'; end if;
+  if p.reversed_at is not null then return; end if;
+  if exists (select 1 from public.expense_direct_reservations r where r.payment_id = p.id) then
+    raise exception 'This was paid directly and confirmed. Report it as a bank reversal so that it is checked before anything is paid again.' using errcode = '23514', hint = 'use_bank_reversal';
+  end if;
+  if coalesce(length(btrim(p_reason)), 0) < 3 then raise exception 'Say why the payment record is reversed.' using errcode = '22023'; end if;
+  update public.expense_payments set reversed_at = now(), reversed_by = auth.uid(), reversal_reason = left(btrim(p_reason), 300) where id = p_payment;
+  perform public._exp_log(p.claim_id, 'payment record reversed', p_reason);
+end;
+$$;
+
+-- A held expense reaches no payroll run and no other direct payment, and is not reopened underneath the hold.
 create or replace function public.expense_reserved_payment_guard() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
+  if tg_table_name = 'expense_items' then
+    if public._expense_held(old.claim_id) then raise exception 'This expense is held for a payment that is not settled. Nothing was changed.' using errcode = '23514', hint = 'direct_reserved'; end if;
+    return new;
+  end if;
   if tg_table_name = 'expense_payments' then
-    if public._expense_reserved(new.claim_id) and coalesce(current_setting('expense.direct_confirm', true), '') <> new.claim_id::text then
-      raise exception 'This expense is held for a direct payment that is not confirmed yet. Nothing was recorded.' using errcode = '23514', hint = 'direct_reserved';
+    perform 1 from public.reimbursement_claims where id = new.claim_id for update;
+    if public._expense_held(new.claim_id) and coalesce(current_setting('expense.direct_confirm', true), '') <> new.claim_id::text then
+      raise exception 'This expense is held for a payment that is not settled. Nothing was recorded.' using errcode = '23514', hint = 'direct_reserved';
     end if;
     return new;
   end if;
-  if new.source_reference_type is distinct from 'reimbursement_claim' or not public._expense_reserved(new.source_reference_id) then return new; end if;
-  if new.is_manual then raise exception 'This expense is held for a direct payment that is not confirmed yet.' using errcode = '23514', hint = 'direct_reserved'; end if;
+  if new.source_reference_type is distinct from 'reimbursement_claim' then return new; end if;
+  -- the claim row is locked first, so a reservation made at the same moment is either seen here or sees this line
+  perform 1 from public.reimbursement_claims where id = new.source_reference_id for update;
+  if not public._expense_held(new.source_reference_id) then return new; end if;
+  if new.is_manual then raise exception 'This expense is held for a payment that is not settled.' using errcode = '23514', hint = 'direct_reserved'; end if;
   return null;
 end $$;
 revoke all on function public.expense_reserved_payment_guard() from public, anon, authenticated;
@@ -296,10 +573,14 @@ drop trigger if exists expense_reserved_payment_guard on public.expense_payments
 create trigger expense_reserved_payment_guard before insert on public.expense_payments for each row execute function public.expense_reserved_payment_guard();
 drop trigger if exists expense_a_reserved_payroll_guard on public.payroll_export_lines;
 create trigger expense_a_reserved_payroll_guard before insert on public.payroll_export_lines for each row execute function public.expense_reserved_payment_guard();
+drop trigger if exists expense_held_stage_guard on public.expense_items;
+create trigger expense_held_stage_guard before update of stage on public.expense_items for each row when (old.stage = 'cleared' and new.stage is distinct from 'cleared')
+  execute function public.expense_reserved_payment_guard();
 
 -- The settlement and report readers already leave out anything not owed through payroll; a held claim is reported as held.
 create or replace function public.claim_not_owed_reason(p_claim uuid) returns text language sql stable security definer set search_path = public, pg_temp as $$
   select case
+    when public._expense_reversal_open(p_claim) then 'reversal_held'
     when exists (select 1 from public.expense_payments p where p.claim_id = p_claim and p.reversed_at is null) then 'paid_directly'
     when public._expense_reserved(p_claim) then 'direct_not_confirmed'
     else coalesce(
@@ -308,47 +589,98 @@ create or replace function public.claim_not_owed_reason(p_claim uuid) returns te
   end;
 $$;
 
--- One list for the screens: what this person can do now (clear, pay, confirm, reconcile) and what they are waiting for.
+-- Private proofs: the current and earlier payment proofs and the bank evidence of a reversal open only for the people who act on them.
+create or replace function public._expense_private_proof(p_claim uuid, p_founder_may boolean) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select auth.uid() is not null and public.pay_session_active() and exists (select 1 from public.expense_items i join public.employees e on e.id = i.employee_id
+    where i.claim_id = p_claim and (e.user_id = auth.uid() or public.expense_is_finance(auth.uid(), i.company_id)
+      or (p_founder_may and exists (select 1 from public.expense_founder_clearances f where f.claim_id = p_claim and f.founder_id = auth.uid()) and public._expense_confirmer_ok(p_claim, auth.uid()))))
+$$;
+revoke all on function public._expense_private_proof(uuid, boolean) from public, anon, authenticated;
+
+create or replace function public.expense_proof_path(p_id uuid) returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select x.path from (select id, claim_id, evidence_path as path from public.expense_payments union all select id, claim_id, file_path from public.expense_evidence) x
+   where x.id = p_id and public.pay_session_active() and public.expense_sees_all(x.claim_id) and public.expense_can_view(x.claim_id)
+  union all select d.evidence_path from public.expense_direct_proofs d where d.id = p_id and public._expense_private_proof(d.claim_id, true)
+  union all select v.evidence_path from public.expense_payment_reversals v where v.id = p_id and public._expense_private_proof(v.claim_id, false)
+  union all select p.evidence_path from public.expense_payments p where p.id = p_id and exists (select 1 from public.expense_direct_reservations r where r.payment_id = p.id)
+        and public._expense_private_proof(p.claim_id, true) and not (public.expense_sees_all(p.claim_id) and public.expense_can_view(p.claim_id))
+$$;
+
+create or replace function public.expense_object_kept(p_name text) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.reimbursement_claim_lines l join public.expense_items i on i.claim_id = l.claim_id where l.receipt_file_path = p_name and i.submitted_at is not null)
+      or exists (select 1 from public.expense_payments p where p.evidence_path = p_name)
+      or exists (select 1 from public.expense_evidence v where v.file_path = p_name)
+      or exists (select 1 from public.expense_direct_proofs d where d.evidence_path = p_name)
+      or exists (select 1 from public.expense_payment_reversals r where r.evidence_path = p_name);
+$$;
+
+create or replace function public.expense_may_read_object(p_name text) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.reimbursement_claim_lines l join public.expense_items i on i.claim_id = l.claim_id where l.receipt_file_path = p_name and public.expense_can_view_receipt(l.claim_id))
+      or exists (select 1 from (select claim_id, evidence_path as path from public.expense_payments union all select claim_id, file_path from public.expense_evidence) x
+                  where x.path = p_name and public.expense_can_view(x.claim_id) and public.expense_sees_all(x.claim_id))
+      or exists (select 1 from public.expense_direct_proofs d where d.evidence_path = p_name and public._expense_private_proof(d.claim_id, true))
+      or exists (select 1 from public.expense_payment_reversals r where r.evidence_path = p_name and public._expense_private_proof(r.claim_id, false));
+$$;
+
+-- One list for the screens: what this person can do now and what they are waiting for, with the figures of the exact proof.
 create or replace function public.expense_direct_list() returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   perform public._exp_require_session();
   return coalesce((
     with c as (
-      select i.claim_id, i.version, i.company_id, i.stage, i.category, i.purpose, i.expense_date, e.user_id as claimant, e.id as employee_id,
+      select i.claim_id, i.version, i.company_id, i.stage, i.category, i.purpose, i.expense_date, e.user_id as claimant,
              btrim(e.first_name || ' ' || e.last_name) as claimant_name, cl.total_amount, cl.currency,
-             public._expense_live_clearance(i.claim_id) as live, r.id as reservation, r.status as held, r.reference, r.paid_on, r.evidence_path, r.clearance_id,
-             (select f.founder_id from public.expense_founder_clearances f where f.id = coalesce(r.clearance_id, public._expense_live_clearance(i.claim_id))) as founder
+             public._expense_live_clearance(i.claim_id) as live, r.id as reservation, r.status as held, r.reference, r.paid_on, r.proof_id, r.clearance_id, r.doubt_at,
+             pay.id as payment_id, pay.reference as paid_reference,
+             v.id as reversal_id, v.status as reversal_status, v.amount as reversal_amount, v.reversed_on, v.reason as reversal_reason, v.prepared_by,
+             (select f.founder_id from public.expense_founder_clearances f where f.claim_id = i.claim_id order by (f.id = r.clearance_id) desc, f.at desc limit 1) as founder,
+             public._expense_reconcile_reason(r.id) as reconcile_reason
         from public.expense_items i
         join public.employees e on e.id = i.employee_id
         join public.reimbursement_claims cl on cl.id = i.claim_id
         left join public.expense_direct_reservations r on r.claim_id = i.claim_id and r.status in ('reserved', 'proof_recorded')
+        left join public.expense_payments pay on pay.claim_id = i.claim_id and exists (select 1 from public.expense_direct_reservations d where d.payment_id = pay.id)
+             and (pay.reversed_at is null or exists (select 1 from public.expense_payment_reversals q where q.payment_id = pay.id and q.status = 'confirmed' and q.route is null))
+        left join public.expense_payment_reversals v on v.payment_id = pay.id and (v.status in ('reported', 'held_for_review') or (v.status = 'confirmed' and v.route is null))
        where (i.stage in ('waiting_review', 'waiting_finance') and public.expense_founder_clear_block(i.claim_id, auth.uid()) is null)
           or (i.stage = 'cleared' and exists (select 1 from public.expense_founder_clearances f where f.claim_id = i.claim_id)
-              and not exists (select 1 from public.expense_payments p where p.claim_id = i.claim_id and p.reversed_at is null)
               and not exists (select 1 from public.payroll_export_lines l where l.source_reference_type = 'reimbursement_claim' and l.source_reference_id = i.claim_id))
+    ), x as (
+      select c.*, public.expense_is_finance(auth.uid(), c.company_id) as fin, c.claimant = auth.uid() as mine from c
     )
     select jsonb_agg(jsonb_build_object(
-        'claim_id', c.claim_id, 'version', c.version, 'company_id', c.company_id, 'claimant_name', c.claimant_name, 'mine', c.claimant = auth.uid(),
-        'category', c.category, 'purpose', c.purpose, 'expense_date', c.expense_date, 'amount', c.total_amount, 'currency', c.currency,
-        'receipts', (select count(*) from public.reimbursement_claim_lines l where l.claim_id = c.claim_id and l.receipt_file_path is not null),
-        'stage', c.stage, 'held', c.held, 'reference', c.reference, 'paid_on', c.paid_on, 'has_proof', c.evidence_path is not null,
-        'approver_name', public.hr_person_name(c.founder),
-        'can_clear', c.stage <> 'cleared',
-        'can_reserve', c.stage = 'cleared' and c.claimant = auth.uid() and c.held is null and c.live is not null,
-        'can_proof', c.claimant = auth.uid() and c.held is not null and c.live is not distinct from c.clearance_id,
-        'can_release', c.claimant = auth.uid() and c.held = 'reserved',
-        'can_confirm', c.held = 'proof_recorded' and c.founder = auth.uid() and c.live is not distinct from c.clearance_id and public._expense_confirmer_ok(c.claim_id, auth.uid()),
-        'can_reconcile', c.held is not null and c.claimant is distinct from auth.uid() and public.expense_is_finance(auth.uid(), c.company_id)
-             and (not public._expense_confirmer_ok(c.claim_id, c.founder) or c.live is distinct from c.clearance_id)
-      ) order by c.claim_id)
-      from c
-     where (c.stage <> 'cleared' or c.claimant = auth.uid() or c.founder = auth.uid() or public.expense_is_finance(auth.uid(), c.company_id))
-       and (c.stage = 'cleared' or public.expense_founder_clear_block(c.claim_id, auth.uid()) is null)
+        'claim_id', x.claim_id, 'version', x.version, 'company_id', x.company_id, 'claimant_name', x.claimant_name, 'mine', x.mine,
+        'category', x.category, 'purpose', x.purpose, 'expense_date', x.expense_date, 'amount', x.total_amount, 'currency', x.currency,
+        'receipts', (select count(*) from public.reimbursement_claim_lines l where l.claim_id = x.claim_id and l.receipt_file_path is not null),
+        'stage', x.stage, 'held', x.held, 'unsure', x.doubt_at is not null, 'reference', coalesce(x.reference, x.paid_reference), 'paid_on', x.paid_on, 'proof_id', x.proof_id,
+        'paid', x.payment_id is not null and x.reversal_id is null, 'payment_id', x.payment_id,
+        'approver_name', public.hr_person_name(x.founder),
+        'reconcile_reason', x.reconcile_reason,
+        'finance_names', case when x.held is not null or x.reversal_id is not null then public._hr_names(array(select public._expense_independent_finance(x.claim_id, x.prepared_by))) end,
+        'reversal', case when x.reversal_id is not null then jsonb_build_object('id', x.reversal_id, 'status', x.reversal_status, 'amount', x.reversal_amount, 'reversed_on', x.reversed_on,
+            'reason', x.reversal_reason, 'prepared_by', public.hr_person_name(x.prepared_by), 'partial', x.reversal_amount < x.total_amount) end,
+        'can_clear', x.stage <> 'cleared',
+        'can_reserve', x.stage = 'cleared' and x.mine and x.held is null and x.payment_id is null and x.live is not null and public._expense_claimant_finance(x.claim_id),
+        'can_proof', x.mine and x.held is not null and x.doubt_at is null and x.live is not distinct from x.clearance_id and public._expense_claimant_finance(x.claim_id),
+        'can_release', x.mine and x.held = 'reserved' and x.doubt_at is null and public._expense_claimant_finance(x.claim_id),
+        'can_unsure', x.mine and x.held is not null and x.doubt_at is null,
+        'can_confirm', x.held = 'proof_recorded' and x.founder = auth.uid() and x.doubt_at is null and x.live is not distinct from x.clearance_id
+             and public._expense_confirmer_ok(x.claim_id, auth.uid()) and public._expense_claimant_finance(x.claim_id),
+        'can_reconcile', x.held is not null and not x.mine and x.fin and x.reconcile_reason is not null,
+        'can_report_reversal', x.payment_id is not null and x.reversal_id is null and x.fin,
+        'can_review_reversal', x.reversal_status in ('reported', 'held_for_review') and x.fin and not x.mine and x.prepared_by is distinct from auth.uid(),
+        'can_route', x.reversal_status = 'confirmed' and x.fin and not x.mine,
+        'can_route_direct', x.live is not null and public._expense_claimant_finance(x.claim_id)
+      ) order by x.claim_id)
+      from x
+     where (x.stage <> 'cleared' or x.mine or x.founder = auth.uid() or x.fin)
   ), '[]'::jsonb);
 end $$;
 revoke all on function public.expense_direct_list() from public, anon;
 grant execute on function public.expense_direct_list() to authenticated;
+
 
 -- The claim's own status line says it is held for direct payment, not that payroll will pick it up.
 create or replace function public.expense_step(p_claim uuid) returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -403,6 +735,7 @@ begin
         when 'company_bill' then 'Billed to the company: nothing is owed to the claimant. Paying the supplier is not tracked here.'
         when 'advance' then 'Paid from a cash advance: nothing is owed to the claimant.'
         when 'direct_not_confirmed' then 'Held for direct payment: it is paid outside payroll and counts only when the approver confirms it.'
+        when 'reversal_held' then 'Held: a bank reversal was reported. Nothing is paid again until Finance has checked it and chosen how.'
         when 'outside_employment' then 'The date is outside the person''s employment: Finance reopens it and returns it. Nothing is paid meanwhile.'
         else coalesce((select format('On the %s/%s payroll run%s.', r.period_month, r.period_year, case when r.sent_at is null then ', not sent yet' else ', marked as sent' end)
                          from public.payroll_export_lines l join public.payroll_export_runs r on r.id = l.run_id
@@ -480,3 +813,25 @@ end;
 $$;
 revoke all on function public.approvals_oversight() from public, anon;
 grant execute on function public.approvals_oversight() to authenticated;
+
+-- A held expense is named as held in the reimbursements report (patched in place like row 119; refused if the text has moved).
+do $report$
+declare v_oid oid; v_def text; v_pair text[];
+begin
+  select p.oid into v_oid from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = '_rpt_rows';
+  if v_oid is null then raise exception 'Row 131: the report rows function was not found'; end if;
+  v_def := pg_get_functiondef(v_oid);
+  if position('reversal_held' in v_def) = 0 then
+    foreach v_pair slice 1 in array array[
+      array[$a$when q.bucket = 'outside_employment' then 'Held: date outside employment'$a$,
+            $b$when q.bucket = 'outside_employment' then 'Held: date outside employment' when q.bucket in ('direct_not_confirmed', 'reversal_held') then 'Held: payment not settled'$b$],
+      array[$a$when 'paid_directly' then 'Reimbursed directly, not on payroll'$a$,
+            $b$when 'paid_directly' then 'Reimbursed directly, not on payroll' when 'direct_not_confirmed' then 'Held for a direct payment, not on payroll' when 'reversal_held' then 'Held: bank reversal not settled'$b$]
+    ] loop
+      if position(v_pair[1] in v_def) = 0 then raise exception 'Row 131: the reimbursements report could not be patched at: %', v_pair[1]; end if;
+      v_def := replace(v_def, v_pair[1], v_pair[2]);
+    end loop;
+    execute v_def;
+  end if;
+end
+$report$;

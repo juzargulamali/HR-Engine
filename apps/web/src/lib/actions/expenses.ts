@@ -172,13 +172,25 @@ export async function attachProof(input: { kind: "pay"; claimId: string; paidOn:
 }
 
 /** The claimant's proof of a direct payment made under the manager's approval. Recording it is not payment: the approver confirms. */
-export async function attachDirectProof(input: { claimId: string; paidOn: string; reference: string; receipt: ExpenseInput["receipt"] }): Promise<{ error: string | null; startAgain?: boolean }> {
+export async function attachDirectProof(input: { claimId: string; paidOn: string; reference: string; replaces: string | null; receipt: ExpenseInput["receipt"] }): Promise<{ error: string | null; startAgain?: boolean }> {
   const receipt = receiptSchema.safeParse(input.receipt);
   if (!z.string().uuid().safeParse(input.claimId).success) return { error: "Check the details and try again." };
   if (!receipt.success) return { error: "Attach the proof of payment." };
   const stored = await storedUpload(receipt.data);
   if (stored.error !== null) return { error: stored.error, startAgain: stored.startAgain };
-  const done = await run("expense_direct_proof", { p_claim: input.claimId, p_paid_on: input.paidOn, p_reference: input.reference, p_evidence_path: stored.path, p_evidence_sha256: stored.sha });
+  const done = await run("expense_direct_proof", { p_claim: input.claimId, p_paid_on: input.paidOn, p_reference: input.reference, p_evidence_path: stored.path, p_evidence_sha256: stored.sha, p_replaces: input.replaces });
+  refresh(input.claimId);
+  return { error: done.error ? refusal(done.error) : null };
+}
+
+/** A bank reversal of a direct payment, with its evidence. It changes no money: a second Finance person checks it first. */
+export async function attachReversal(input: { claimId: string; paymentId: string; amount: number; reversedOn: string; reason: string; receipt: ExpenseInput["receipt"] }): Promise<{ error: string | null; startAgain?: boolean }> {
+  const receipt = receiptSchema.safeParse(input.receipt);
+  if (![input.claimId, input.paymentId].every((v) => z.string().uuid().safeParse(v).success) || !(input.amount > 0)) return { error: "Check the details and try again." };
+  if (!receipt.success) return { error: "Attach the bank evidence." };
+  const stored = await storedUpload(receipt.data);
+  if (stored.error !== null) return { error: stored.error, startAgain: stored.startAgain };
+  const done = await run("expense_reversal_report", { p_payment: input.paymentId, p_amount: input.amount, p_reversed_on: input.reversedOn, p_reason: input.reason, p_evidence_path: stored.path, p_evidence_sha256: stored.sha });
   refresh(input.claimId);
   return { error: done.error ? refusal(done.error) : null };
 }

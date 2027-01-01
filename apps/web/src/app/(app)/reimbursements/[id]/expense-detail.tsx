@@ -8,11 +8,14 @@ import { DocumentLinkButton } from "../../employees/[id]/document-link-button";
 import { ExpenseForm } from "../expense-form";
 import { ExpenseActions } from "./expense-actions";
 import { DirectPayment } from "./direct-payment";
+import { loadDirectClaims } from "@/lib/approvals/simplification";
 
 const BUDGET: Record<string, string> = { within: "within the approved budget", over: "over the approved budget", no_budget: "the project has no budget", not_approved: "the budget is not approved yet", closed: "the project account is settled", overhead: "company overhead", needs_project_rate: "needs a rate into the project's currency" };
 
 export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today: string }) {
   const supabase = await createClient();
+  const directRead = await loadDirectClaims(supabase);
+  const direct = directRead.state === "ok" ? directRead.data.find((c) => c.claim_id === x.claim_id) : undefined;
   const needsJobs = x.can.edit || x.can.send_again || x.can.route_job || x.can.split;
   const [jobsRead, coverRead] = await Promise.all([
     needsJobs ? expenseRpc(supabase, "expense_jobs", { p_query: null, p_on: x.expense_date }) : Promise.resolve({ data: [], error: null }),
@@ -101,12 +104,12 @@ export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today:
         </details>
       ) : null}
 
-      {await DirectPayment({ supabase, claimId: x.claim_id, today })}
+      <DirectPayment load={directRead} claimId={x.claim_id} today={today} />
 
       {Object.entries(x.can).some(([k, v]) => v && k !== "send_again") ? (
         <Card><CardHeader><CardTitle>Your actions</CardTitle></CardHeader><CardContent>
           {jobsRead.error ? <Alert variant="destructive">The job list could not be loaded.</Alert> : null}
-          <ExpenseActions x={x} jobs={jobs ?? []} covers={(coverRead.data ?? []) as { user_id: string; name: string }[]} today={today} />
+          <ExpenseActions x={x} bankReversalOnly={direct?.payment_id ?? null} jobs={jobs ?? []} covers={(coverRead.data ?? []) as { user_id: string; name: string }[]} today={today} />
         </CardContent></Card>
       ) : null}
 

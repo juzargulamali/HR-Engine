@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useSafeForm } from "@/lib/roundA/useSafeForm";
 import type { RoundAState } from "@/lib/actions/roundA";
-import { clearAsManager, confirmDirect, decideOverdueLeave, decideOwnFinish, finishOwnFinish, moveToOtherFounder, proposeOwnFinish, reconcileAlerts, reconcileDirect, releaseDirect, reserveDirect, verifyAndApprove } from "@/lib/actions/simplification";
+import { clearAsManager, confirmDirect, decideOverdueLeave, decideOwnFinish, finishOwnFinish, moveToOtherFounder, proposeOwnFinish, reconcileAlerts, reconcileDirect, releaseDirect, repayReversal, reserveDirect, reviewReversal, unsureDirect, verifyAndApprove } from "@/lib/actions/simplification";
 
 const button = "min-h-11 w-full sm:w-auto";
 const Outcome = ({ state }: { state: RoundAState }) =>
@@ -108,10 +108,25 @@ export const ReserveDirect = ({ claimId }: { claimId: string }) => (
 export const ReleaseDirect = ({ claimId }: { claimId: string }) => (
   <WithReason server={releaseDirect} what="the change" idKey={claimId} min={10} label="Nothing was paid: why (returns it to payroll)" fields={{ claimId }} actions={[{ label: "Give back to payroll", variant: "outline" }]} />
 );
-export const ConfirmDirect = ({ claimId, reference }: { claimId: string; reference: string }) => <One server={confirmDirect} what="your confirmation" label="Confirm payment" fields={{ claimId, reference }} />;
-export const ReconcileDirect = ({ claimId, hasProof }: { claimId: string; hasProof: boolean }) => (
-  <WithReason server={reconcileDirect} what="the reconciliation" idKey={claimId} min={10} label="What you checked" fields={{ claimId }}
+export const ConfirmDirect = ({ claimId, proofId, question }: { claimId: string; proofId: string; question: string }) => <One server={confirmDirect} what="your confirmation" label="Confirm payment" fields={{ claimId, proofId }} confirm={question} />;
+export const ReconcileDirect = ({ claimId, proofId, hasProof }: { claimId: string; proofId: string | null; hasProof: boolean }) => (
+  <WithReason server={reconcileDirect} what="the reconciliation" idKey={claimId} min={10} label="What you checked" fields={proofId ? { claimId, proofId } : { claimId }}
     actions={[...(hasProof ? [{ label: "It was paid", value: ["outcome", "paid"] as [string, string] }] : []), { label: "It was not paid", value: ["outcome", "not_paid"] as [string, string], variant: "outline" as const }]} />
+);
+export const UnsureDirect = ({ claimId }: { claimId: string }) => (
+  <WithReason server={unsureDirect} what="the report" idKey={`unsure-${claimId}`} min={10} label="What happened (it stays held)" fields={{ claimId }} actions={[{ label: "Keep held for Finance", variant: "outline" }]} />
+);
+export const ReviewReversal = ({ reversalId, partial }: { reversalId: string; partial: boolean }) => (
+  <WithReason server={reviewReversal} what="your check" idKey={reversalId} name="note" min={10} label="What you checked at the bank" fields={{ reversalId }}
+    actions={[...(partial ? [] : [{ label: "It was reversed", value: ["outcome", "confirm"] as [string, string] }]),
+      { label: "The payment stands", value: ["outcome", "reject"] as [string, string], variant: "outline" as const },
+      { label: "Unclear: keep held", value: ["outcome", "hold"] as [string, string], variant: "outline" as const }]} />
+);
+export const RepayReversal = ({ reversalId, direct }: { reversalId: string; direct: boolean }) => (
+  <div className="flex flex-col gap-2 sm:flex-row">
+    <One server={repayReversal} what="the choice" label="Pay through payroll" fields={{ reversalId, route: "payroll" }} confirm="Pay this expense through payroll?" />
+    {direct ? <One server={repayReversal} what="the choice" label="Pay directly again" variant="outline" fields={{ reversalId, route: "direct" }} confirm="Hold it for a new direct payment?" /> : null}
+  </div>
 );
 export const VerifyAndApprove = ({ requestId, revision }: { requestId: string; revision: number }) => (
   <WithReason server={verifyAndApprove} what="your decision" idKey={requestId} name="note" label="What you checked" fields={{ requestId, revision }} actions={[{ label: "Verify & Approve" }]} />

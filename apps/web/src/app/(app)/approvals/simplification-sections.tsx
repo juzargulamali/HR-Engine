@@ -5,8 +5,9 @@ import { leaveTypeLabel } from "@/lib/leave/type-label";
 import { dateText } from "@/lib/projects/format";
 import { localDateTime } from "@/lib/roundA/comparison";
 import { money } from "@/lib/expenses/data";
-import type { DirectClaim, Load, OwnFinishItem, Simplification } from "@/lib/approvals/simplification";
-import { ClearAsManager, ConfirmDirect, FounderCoverForm, OverdueLeaveDecision, OwnFinishApply, OwnFinishDecision, ReconcileDirect, ReleaseDirect } from "./simplification-controls";
+import { directIsMine, type DirectClaim, type Load, type OwnFinishItem, type Simplification } from "@/lib/approvals/simplification";
+import { DirectSteps } from "./direct-steps";
+import { FounderCoverForm, OverdueLeaveDecision, OwnFinishApply, OwnFinishDecision } from "./simplification-controls";
 
 const Failed = ({ title }: { title: string }) => (
   <Card><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent><LoadError what={title.toLowerCase()} retryHref="/approvals" note="This does not mean there is nothing waiting." /></CardContent></Card>
@@ -26,30 +27,22 @@ function OwnFinishRow({ i }: { i: OwnFinishItem }) {
   );
 }
 
-function ClaimRow({ c }: { c: DirectClaim }) {
+function ClaimRow({ c, today }: { c: DirectClaim; today: string }) {
   return (
     <li data-actionable className={row}>
       <p><strong>{c.claimant_name}</strong> · {money(c.currency, c.amount)} · {c.category} · {dateText(c.expense_date)}</p>
       {c.purpose ? <p className="text-muted-foreground">{c.purpose}</p> : null}
-      <p><Link href={`/reimbursements/${c.claim_id}`} className="underline underline-offset-2">View details</Link> · {c.receipts} receipt{c.receipts === 1 ? "" : "s"}{c.reference ? ` · paid ${c.paid_on ? dateText(c.paid_on) : ""}, reference ${c.reference}` : ""}</p>
-      {c.can_clear ? <ClearAsManager claimId={c.claim_id} version={c.version} /> : null}
-      {c.can_confirm && c.reference ? <ConfirmDirect claimId={c.claim_id} reference={c.reference} /> : null}
-      {c.can_reconcile ? <ReconcileDirect claimId={c.claim_id} hasProof={c.held === "proof_recorded"} /> : null}
-      {c.mine && c.held === "reserved" ? (
-        <>
-          <p>Record the proof on the expense once it is paid.</p>
-          {c.can_release ? <details><summary className="min-h-11 cursor-pointer sm:min-h-0">It was not paid</summary><div className="pt-2"><ReleaseDirect claimId={c.claim_id} /></div></details> : null}
-        </>
-      ) : null}
+      <p><Link href={`/reimbursements/${c.claim_id}`} className="underline underline-offset-2">View details</Link> · {c.receipts} receipt{c.receipts === 1 ? "" : "s"}</p>
+      <DirectSteps c={c} today={today} />
     </li>
   );
 }
 
 /** Tasks for this person from database updates 128 to 131. Only what they can do now is drawn here. */
-export function SimplificationSections({ load }: { load: Simplification }) {
+export function SimplificationSections({ load, today }: { load: Simplification; today: string }) {
   const own = load.ownFinish.state === "ok" ? load.ownFinish.data.items.filter((i) => i.can_decide || i.can_finish) : [];
   const due = load.leaveSteps.state === "ok" ? load.leaveSteps.data.filter((r) => r.can_decide) : [];
-  const claims = load.direct.state === "ok" ? load.direct.data.filter((c) => c.can_clear || c.can_confirm || c.can_reconcile || (c.mine && c.held === "reserved")) : [];
+  const claims = load.direct.state === "ok" ? load.direct.data.filter(directIsMine) : [];
   const cover = load.founderCover.state === "ok" ? load.founderCover.data.filter((c) => (c.founders ?? []).length > 0) : [];
   return (
     <>
@@ -78,7 +71,7 @@ export function SimplificationSections({ load }: { load: Simplification }) {
       ) : null}
       {load.direct.state === "failed" ? <Failed title="Expense approvals and payments" /> : claims.length > 0 ? (
         <Card id="direct-expenses" data-testid="direct-expenses"><CardHeader><CardTitle>Expense approvals and payments</CardTitle></CardHeader>
-          <CardContent><ul className="space-y-4">{claims.map((c) => <ClaimRow key={c.claim_id} c={c} />)}</ul></CardContent></Card>
+          <CardContent><ul className="space-y-4">{claims.map((c) => <ClaimRow key={c.claim_id} c={c} today={today} />)}</ul></CardContent></Card>
       ) : null}
     </>
   );

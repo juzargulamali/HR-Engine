@@ -711,7 +711,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
           <CardContent data-actionable><ExpenseCards rows={queueShown} showClaimant /></CardContent>
         </Card>
       ) : null}
-      <SimplificationSections load={simplification} />
+      <SimplificationSections load={simplification} today={getBusinessDateString(resolveCountryTimeZone(null))} />
       <RoundASections timeZone={ownZone} load={roundA} viewerUserId={session.userId} />
       <PersonalCorrectionsSection load={personalCorrections} />
       <LeaveChangesSection load={leaveChanges} />

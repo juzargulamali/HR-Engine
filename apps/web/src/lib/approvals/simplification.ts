@@ -21,8 +21,11 @@ export type FounderCover = {
 };
 export type DirectClaim = {
   claim_id: string; version: number; claimant_name: string; mine: boolean; category: string; purpose: string | null; expense_date: string; amount: number; currency: string; receipts: number;
-  stage: string; held: "reserved" | "proof_recorded" | null; reference: string | null; paid_on: string | null; has_proof: boolean; approver_name: string | null;
-  can_clear: boolean; can_reserve: boolean; can_proof: boolean; can_release: boolean; can_confirm: boolean; can_reconcile: boolean;
+  stage: string; held: "reserved" | "proof_recorded" | null; unsure: boolean; reference: string | null; paid_on: string | null; proof_id: string | null; paid: boolean; payment_id: string | null;
+  approver_name: string | null; reconcile_reason: "approver_unavailable" | "claim_changed" | "claimant_authority" | "unsure" | "approver_overdue" | null; finance_names: string | null;
+  reversal: { id: string; status: "reported" | "held_for_review" | "confirmed"; amount: number; reversed_on: string; reason: string; prepared_by: string | null; partial: boolean } | null;
+  can_clear: boolean; can_reserve: boolean; can_proof: boolean; can_release: boolean; can_unsure: boolean; can_confirm: boolean; can_reconcile: boolean;
+  can_report_reversal: boolean; can_review_reversal: boolean; can_route: boolean; can_route_direct: boolean;
 };
 
 async function read<T>(supabase: Client, fn: string, ok: (v: unknown) => boolean): Promise<Load<T>> {
@@ -50,6 +53,10 @@ export async function loadSimplification(supabase: Client) {
 export type Simplification = Awaited<ReturnType<typeof loadSimplification>>;
 
 const rows = <T,>(l: Load<T[]>): T[] => (l.state === "ok" ? l.data : []);
+/** A payment step this person can do now. One rule for the Approvals list, the count, My Day and the menu. */
+export const directIsMine = (c: DirectClaim) => c.can_clear || c.can_confirm || c.can_reconcile || c.can_review_reversal || c.can_route || (c.mine && c.can_proof && c.held === "reserved");
+const directTitle = (c: DirectClaim) => c.can_confirm ? "Payment to confirm" : c.can_reconcile ? "Payment to reconcile" : c.can_clear ? "Expense to approve"
+  : c.can_review_reversal ? "Bank reversal to check" : c.can_route ? "Reversed payment to route" : "Payment proof to record";
 export type Action = { key: string; title: string; since: string | null; href: string };
 
 /**
@@ -61,8 +68,7 @@ export function simplificationActions(l: Simplification): Action[] {
   return [
     ...own.filter((i) => i.can_decide || i.can_finish).map((i) => ({ key: `own-finish:${i.id}`, title: `Finish time to check: ${i.employee_name}`, since: i.sent_at, href: "/approvals#own-finish" })),
     ...rows(l.leaveSteps).filter((r) => r.can_decide).map((r) => ({ key: `approval:${r.approval_id}`, title: `Delayed leave you can decide: ${r.employee_name}`, since: r.step_since, href: "/approvals#delayed-leave" })),
-    ...rows(l.direct).filter((c) => c.can_clear || c.can_confirm || c.can_reconcile || (c.mine && c.can_proof && c.held === "reserved"))
-      .map((c) => ({ key: `expense:${c.claim_id}`, title: `${c.can_confirm ? "Payment to confirm" : c.can_reconcile ? "Payment to reconcile" : c.can_clear ? "Expense to approve" : "Payment proof to record"}: ${c.claimant_name}`, since: null, href: "/approvals#direct-expenses" })),
+    ...rows(l.direct).filter(directIsMine).map((c) => ({ key: `expense:${c.claim_id}`, title: `${directTitle(c)}: ${c.claimant_name}`, since: null, href: "/approvals#direct-expenses" })),
   ];
 }
 export const simplificationFailed = (l: Simplification) =>

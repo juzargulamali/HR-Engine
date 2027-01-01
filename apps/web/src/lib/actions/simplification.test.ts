@@ -36,8 +36,11 @@ describe("the actions call the database functions by their real argument names",
       ["clearAsManager", { claimId: id, version: "1" }],
       ["reserveDirect", { claimId: id }],
       ["releaseDirect", { claimId: id, reason: "Nothing was paid at all" }],
-      ["confirmDirect", { claimId: id, reference: "REF-1" }],
-      ["reconcileDirect", { claimId: id, outcome: "paid", reason: "Bank statement checked" }],
+      ["confirmDirect", { claimId: id, proofId: id }],
+      ["reconcileDirect", { claimId: id, proofId: id, outcome: "paid", reason: "Bank statement checked" }],
+      ["unsureDirect", { claimId: id, reason: "Transfer shows as cancelled" }],
+      ["reviewReversal", { reversalId: id, outcome: "confirm", note: "Statement line checked" }],
+      ["repayReversal", { reversalId: id, route: "payroll" }],
     ];
     expect(Object.keys(actions).sort()).toEqual(runs.map(([n]) => n).sort());
     for (const [name, values] of runs) {

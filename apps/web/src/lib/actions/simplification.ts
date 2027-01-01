@@ -84,12 +84,28 @@ export async function releaseDirect(_p: RoundAState, form: FormData): Promise<Ro
   return call("expense_direct_release", { p_claim: d.data.claimId, p_reason: d.data.reason }, "Given back. It is paid through payroll.");
 }
 export async function confirmDirect(_p: RoundAState, form: FormData): Promise<RoundAState> {
-  const d = parse({ claimId: id, reference: words.min(1) }, form);
+  const d = parse({ claimId: id, proofId: id }, form);
   if (!d.success) return invalid("Reload the page and check the proof.");
-  return call("expense_direct_confirm", { p_claim: d.data.claimId, p_reference: d.data.reference }, "Payment confirmed.");
+  return call("expense_direct_confirm", { p_claim: d.data.claimId, p_proof: d.data.proofId }, "Payment confirmed.");
 }
 export async function reconcileDirect(_p: RoundAState, form: FormData): Promise<RoundAState> {
-  const d = parse({ claimId: id, outcome: z.enum(["paid", "not_paid"]), reason: words.min(10) }, form);
+  const d = parse({ claimId: id, proofId: id.optional(), outcome: z.enum(["paid", "not_paid"]), reason: words.min(10) }, form);
   if (!d.success) return invalid("Record what you checked (at least 10 characters).");
-  return call("expense_direct_reconcile", { p_claim: d.data.claimId, p_paid: d.data.outcome === "paid", p_reason: d.data.reason }, d.data.outcome === "paid" ? "Recorded as paid." : "Recorded as not paid. It is paid through payroll.");
+  return call("expense_direct_reconcile", { p_claim: d.data.claimId, p_paid: d.data.outcome === "paid", p_reason: d.data.reason, p_proof: d.data.proofId ?? null }, d.data.outcome === "paid" ? "Recorded as paid." : "Recorded as not paid. It is paid through payroll.");
+}
+export async function unsureDirect(_p: RoundAState, form: FormData): Promise<RoundAState> {
+  const d = parse({ claimId: id, reason: words.min(10) }, form);
+  if (!d.success) return invalid("Say what happened to the transfer (at least 10 characters).");
+  return call("expense_direct_unsure", { p_claim: d.data.claimId, p_reason: d.data.reason }, "Held. Finance will check it.");
+}
+export async function reviewReversal(_p: RoundAState, form: FormData): Promise<RoundAState> {
+  const d = parse({ reversalId: id, outcome: z.enum(["confirm", "reject", "hold"]), note: words.min(10) }, form);
+  if (!d.success) return invalid("Record what you checked (at least 10 characters).");
+  return call("expense_reversal_review", { p_reversal: d.data.reversalId, p_outcome: d.data.outcome, p_note: d.data.note },
+    d.data.outcome === "confirm" ? "Reversal confirmed. Nothing is paid until a route is chosen." : d.data.outcome === "reject" ? "Recorded: the payment stands." : "Held for manual review.");
+}
+export async function repayReversal(_p: RoundAState, form: FormData): Promise<RoundAState> {
+  const d = parse({ reversalId: id, route: z.enum(["payroll", "direct"]) }, form);
+  if (!d.success) return invalid("Choose how it is paid.");
+  return call("expense_reversal_repay", { p_reversal: d.data.reversalId, p_route: d.data.route }, d.data.route === "payroll" ? "It will be paid through payroll." : "Held for a new direct payment.");
 }
