@@ -46,7 +46,7 @@ export type MigrationDeps = {
   onStage?(key: string, stage: Stage): void;
 };
 export type Outcome =
-  | "would_copy" | "already_migrated" | "migrated"
+  | "would_copy" | "already_migrated" | "migrated" | "copied_verified"
   | "skipped_removed" | "skipped_orphan" | "skipped_in_progress" | "skipped_shared" | "absent" | "newer_reference_exists"
   | "library_unready" | "retry" | "mismatch" | "destination_wrong" | "access_unproven"
   | "ownership_conflict" | "ambiguous_mapping" | "mapping_conflict" | "invalid_row" | "record_unproven" | "record_mismatch" | "inventory_unreconciled";
@@ -96,36 +96,52 @@ export function reconcileInventory(rows: MigrationRow[], listing: string[] | und
   return out;
 }
 
-export async function migrate(deps: MigrationDeps, rows: MigrationRow[], opts: { apply: boolean; listing?: string[] } = { apply: false }): Promise<Report> {
+export type MigrateOptions = {
+  apply: boolean; listing?: string[];
+  /** "verified": copy and verify each original but register NO reference (the transfer phase). The reference transition is a separate, later run. */
+  stopAfter?: "verified";
+  /** The reference transition: record references for copies that already exist and are verified. It never uploads and never creates a folder; a missing copy is a retry outcome that names the transfer phase. */
+  registerOnly?: boolean;
+  /** Rows of different companies and kinds may run side by side (at most 4 lanes); rows of ONE company and kind always run one after another, so a shared parent folder is never created twice at once. */
+  concurrency?: number;
+};
+export async function migrate(deps: MigrationDeps, rows: MigrationRow[], opts: MigrateOptions = { apply: false }): Promise<Report> {
   const klass = classify(rows);
   const ambiguous = ambiguousMappings(rows);
-  const reports: RowReport[] = [];
   // APPLY needs the independent listing to match the inventory in BOTH directions, decided here (not only by the command line): otherwise nothing is read, copied or registered.
   if (opts.apply && reconcileInventory(rows, opts.listing).length > 0) {
-    for (const r of rows) reports.push({ key: r.key, module: r.module, companyId: r.companyId, outcome: "inventory_unreconciled", detail: "the independent source listing is missing or does not match the inventory" });
-    return summarise("apply", reports, reconcileInventory(rows, opts.listing));
+    const refused = rows.map((r): RowReport => ({ key: r.key, module: r.module, companyId: r.companyId, outcome: "inventory_unreconciled", detail: "the independent source listing is missing or does not match the inventory" }));
+    return summarise("apply", refused, reconcileInventory(rows, opts.listing));
   }
-  for (const r of rows) {
+  const work = async (r: MigrationRow): Promise<RowReport> => {
     const k = klass.get(`${r.key}#${r.recordId}`)!;
     const base = { key: r.key, module: r.module, companyId: r.companyId };
-    const done = (outcome: Outcome, detail?: string) => { reports.push({ ...base, outcome, ...(detail ? { detail } : {}) }); };
-    if (k === "removed") { done("skipped_removed"); continue; }
-    if (k === "orphan") { done("skipped_orphan"); continue; }
-    if (k === "in_progress") { done("skipped_in_progress"); continue; }
-    if (k === "shared") { done("skipped_shared"); continue; }
-    if (pathOwnerConflict(r)) { done("ownership_conflict", "the old path belongs to a different company than the one declared"); continue; }
-    if (ambiguous.has(r.key)) { done("ambiguous_mapping", "more than one old file claims this record and slot; an owner decision is needed"); continue; }
-    const bad = await rowRefusal(deps, r); if (bad) { done(bad[0], bad[1]); continue; }
-    try { done(...(await one(deps, r, opts.apply))); }
+    const done = (outcome: Outcome, detail?: string): RowReport => ({ ...base, outcome, ...(detail ? { detail } : {}) });
+    if (k === "removed") return done("skipped_removed");
+    if (k === "orphan") return done("skipped_orphan");
+    if (k === "in_progress") return done("skipped_in_progress");
+    if (k === "shared") return done("skipped_shared");
+    if (pathOwnerConflict(r)) return done("ownership_conflict", "the old path belongs to a different company than the one declared");
+    if (ambiguous.has(r.key)) return done("ambiguous_mapping", "more than one old file claims this record and slot; an owner decision is needed");
+    const bad = await rowRefusal(deps, r); if (bad) return done(bad[0], bad[1]);
+    try { return done(...(await one(deps, r, opts.apply, { stopAfter: opts.stopAfter, registerOnly: opts.registerOnly }))); }
     catch (e) {
       if (e instanceof StageCrash) throw e;                                                      // a rehearsal crash is not an outcome
-      done("retry", e instanceof CloudError ? e.kind : e instanceof UploadError ? `upload_${e.kind}` : "unexpected");                         // fixed words only: no exception text, no file or person names
+      return done("retry", e instanceof CloudError ? e.kind : e instanceof UploadError ? `upload_${e.kind}` : "unexpected");                   // fixed words only: no exception text, no file or person names
     }
-  }
-  return summarise(opts.apply ? "apply" : "dry-run", reports, reconcileInventory(rows, opts.listing));
+  };
+  const results: RowReport[] = new Array(rows.length);
+  const lanes = new Map<string, number[]>();
+  rows.forEach((r, i) => { const key = `${r.family}|${r.companyId.toLowerCase()}`; (lanes.get(key) ?? lanes.set(key, []).get(key)!).push(i); });
+  const queue = [...lanes.values()];
+  const width = Math.max(1, Math.min(Math.floor(opts.concurrency ?? 1) || 1, 4));
+  await Promise.all(Array.from({ length: Math.min(width, queue.length) }, async () => {
+    for (;;) { const lane = queue.shift(); if (!lane) return; for (const i of lane) results[i] = await work(rows[i]!); }
+  }));
+  return summarise(opts.apply ? "apply" : "dry-run", results, reconcileInventory(rows, opts.listing));
 }
 /** Everything that must hold BEFORE a byte is read or sent: the row fits its bucket, family, purpose, slot and type, and the authoritative record agrees on its company and parent. */
-async function rowRefusal(deps: MigrationDeps, r: MigrationRow): Promise<[Outcome, string] | null> {
+export async function rowRefusal(deps: MigrationDeps, r: MigrationRow): Promise<[Outcome, string] | null> {
   const p = rowProblem(r); if (p) return ["invalid_row", p];
   if (!deps.recordFacts) return ["record_unproven", "no authoritative record list was supplied"];
   let fact; try { fact = await deps.recordFacts(r.family, r.recordId); } catch { return ["record_unproven", "the authoritative record list could not be read"]; }
@@ -163,7 +179,8 @@ async function destinationReady(deps: MigrationDeps, group: AccessGroup, company
   return null;
 }
 
-async function one(deps: MigrationDeps, r: MigrationRow, apply: boolean): Promise<[Outcome, string?]> {
+async function one(deps: MigrationDeps, r: MigrationRow, apply: boolean, mode: { stopAfter?: "verified"; registerOnly?: boolean } = {}): Promise<[Outcome, string?]> {
+  const { stopAfter, registerOnly } = mode;
   const slot = r.slot ?? "file";
   const bytes = await deps.source.read(r.bucket, r.path);
   if (!bytes) return ["absent", "the recorded original is not in the old store"];
@@ -194,8 +211,11 @@ async function one(deps: MigrationDeps, r: MigrationRow, apply: boolean): Promis
   }
   if (!apply) return ["would_copy"];
 
-  const folder = await ensureChain(lib, segments);
-  let item = await findByName(lib.port, folder.id, name);                                       // a resumed run or a lost reply: the copy may already be there
+  // the transition phase never writes to Microsoft: the verified copy must already be there
+  const folder = registerOnly ? await findChain(lib, segments) : await ensureChain(lib, segments);
+  if (!folder) return ["retry", "the verified copy is not there yet; run the transfer phase first"];
+  let item = await findByName(lib.port, folder.id, name);
+  if (!item && registerOnly) return ["retry", "the verified copy is not there yet; run the transfer phase first"];                                       // a resumed run or a lost reply: the copy may already be there
   if (!item) {
     const s = await lib.port.createUploadSession(folder.id, name);
     const file = Object.assign(new Blob([bytes.slice().buffer as ArrayBuffer]), { name });
@@ -208,6 +228,7 @@ async function one(deps: MigrationDeps, r: MigrationRow, apply: boolean): Promis
   const v = await verifyDestination(deps, group, lib, r, bytes, sha, { itemId: item.id, versionId: item.versionId ?? "", folderId: folder.id, name });
   if (!v.ok) { deps.checkpoints.set(r.key, { stage: "blocked", itemId: item.id, sha256: sha, size: bytes.length, reason: v.outcome }); return [v.outcome, v.detail]; }
   stage(deps, r.key, { stage: "verified", itemId: item.id, versionId: v.versionId, sha256: sha, size: bytes.length });
+  if (stopAfter === "verified") return ["copied_verified"];      // the transfer phase ends here: the copy is verified, no reference is recorded yet
 
   await deps.refs.register({ actor: deps.actorId, company: r.companyId, family: r.family, record: r.recordId, slot, purpose: r.purpose, lib: lib.lib, itemId: item.id, versionId: v.versionId, size: bytes.length, sha256: sha, mime: r.mime, opaque: name, submission: null, replace: false, legacySource: r.key, destination: legacyDestination(r.bucket, r.path) });
   // the database's answer is not enough: the CURRENT reference for this record must be exactly this mapping (source key, company, family, purpose, destination, item, revision and bytes)
@@ -251,5 +272,5 @@ function summarise(mode: "dry-run" | "apply", rows: RowReport[], inventoryBlocke
     (byCompany[r.companyId] ??= {})[r.outcome] = (byCompany[r.companyId]![r.outcome] ?? 0) + 1;
   }
   const blockers = [...new Set([...rows.filter((r) => BLOCKING.includes(r.outcome)).map((r) => r.outcome as string), ...inventoryBlockers])];
-  return { mode, rows, totals, byModule, byCompany, retirementBlocked: blockers.length > 0 || rows.some((r) => r.outcome === "would_copy"), blockers };
+  return { mode, rows, totals, byModule, byCompany, retirementBlocked: blockers.length > 0 || rows.some((r) => r.outcome === "would_copy" || r.outcome === "copied_verified"), blockers };
 }

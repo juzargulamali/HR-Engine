@@ -1,0 +1,122 @@
+// D10: the command words of the separate phases:  inventory | transfer | transition | verify | retention.
+// Every run is a dry, read-only or bound run; there is NO command for the global write cutover, the end of legacy reads, or deletion. Targets: fixture and simulated (local) and live. A live target is built
+// only when liveGate holds (see live.ts) and is never built by a test against a real service. Output carries counts, opaque ids and fixed words only.
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { AccessPolicyError, parseAccessPolicy, type AccessPolicy } from "./access";
+import { FileCheckpoints } from "./checkpoints";
+import { evidenceOf } from "./evidence";
+import { InventoryError, parseInventory, parseListing, parseRecordFacts } from "./inventory";
+import { ApprovalError, parseApproval, type Manifest } from "./manifest";
+import { MIGRATION_ACTOR } from "./pgRefs";
+import { findingsOf, runGuarded, runInventory, runVerify } from "./phases";
+import { eligibilityReport, type RetentionLedger } from "./retention";
+import { directorySource } from "./source";
+import { fixtureTarget, simulatedTarget, type CliHooks, type CliTarget } from "./cli";
+import { liveGate, liveTargetFromEnv, type LiveTarget } from "./live";
+import type { MigrationDeps, SourcePort } from "./migrate";
+import type { RecordFacts } from "./validity";
+
+const WORDS = ["inventory", "transfer", "transition", "verify", "retention"] as const;
+type Word = typeof WORDS[number];
+const KNOWN = new Set(["--target", "--inventory", "--objects", "--checkpoint", "--evidence", "--access-policy", "--source-listing", "--sim-state", "--record-facts", "--manifest", "--approval", "--ledger", "--transition-verified-at", "--cutover-accepted-at", "--concurrency"]);
+const write = (file: string, data: unknown) => { const tmp = `${file}.tmp`; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, file); };
+
+export type PhaseHooks = CliHooks & { now?: () => Date; live?: () => Promise<LiveTarget> };
+
+export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promise<number> {
+  const log = hooks.log ?? ((l: string) => console.log(l));
+  const env = hooks.env ?? process.env;
+  const word = argv[0] as Word;
+  if (!WORDS.includes(word)) { log(`Refused: the phases are ${WORDS.join(", ")}. There is no command for the cutover, the end of legacy reads or deletion.`); return 2; }
+  const f = new Map<string, string>();
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]!; const v = argv[i + 1];
+    if (!KNOWN.has(a) || !v || v.startsWith("--")) { log("Refused: an option is unknown or has no value."); return 2; }
+    f.set(a, v); i++;
+  }
+  const now = hooks.now?.() ?? new Date();
+
+  // ---- retention report: needs no target at all; reads two files and prints a report. It cannot delete.
+  if (word === "retention") {
+    const ledgerFile = f.get("--ledger"), manFile = f.get("--manifest"), evFile = f.get("--evidence");
+    if (!ledgerFile || !manFile || !evFile) { log("Refused: retention needs --ledger, --manifest and --evidence (the latest verify evidence)."); return 2; }
+    let man: Manifest, ev: { totals?: Record<string, number> };
+    try { man = JSON.parse(readFileSync(manFile, "utf8")) as Manifest; ev = JSON.parse(readFileSync(evFile, "utf8")); } catch { log("Refused: the manifest or the evidence could not be read."); return 2; }
+    let ledger: RetentionLedger = existsSync(ledgerFile) ? JSON.parse(readFileSync(ledgerFile, "utf8")) : { manifestHash: man.hash, transitionVerifiedAt: null, cutoverAcceptedAt: null };
+    if (ledger.manifestHash !== man.hash) { log("Refused: the ledger belongs to a different manifest."); return 2; }
+    const tv = f.get("--transition-verified-at"), ca = f.get("--cutover-accepted-at");
+    for (const x of [tv, ca]) if (x !== undefined && Number.isNaN(Date.parse(x))) { log("Refused: a date is not valid."); return 2; }
+    if (tv) ledger = { ...ledger, transitionVerifiedAt: tv };
+    if (ca) ledger = { ...ledger, cutoverAcceptedAt: ca };             // the owner's accepted cutover is only ever what the owner states here; the tool never infers it
+    write(ledgerFile, ledger);
+    const rep = eligibilityReport(ledger, findingsOf(ev.totals ?? {}, man.rows.filter((r) => r.hold).length), now);
+    log(JSON.stringify(rep));
+    log("This is a REPORT for a separate owner decision. Nothing was deleted and nothing can be deleted by this tool.");
+    return rep.eligibleForOwnerReview ? 0 : 1;
+  }
+
+  const targetKind = f.get("--target");
+  const inv = f.get("--inventory"), objects = f.get("--objects"), manFile = f.get("--manifest"), apprFile = f.get("--approval"), cpFile = f.get("--checkpoint"), evFile = f.get("--evidence");
+  if (targetKind !== "fixture" && targetKind !== "simulated" && targetKind !== "live") { log("Refused: choose --target fixture, simulated or live."); return 2; }
+  if (!inv) { log("Refused: --inventory is required."); return 2; }
+  if (targetKind !== "live" && !objects && !hooks.source) { log("Refused: --objects is required for a local target."); return 2; }
+  let rows; try { rows = parseInventory(readFileSync(inv, "utf8")); } catch (e) { log(e instanceof InventoryError ? `Refused: ${e.message}` : "Refused: the inventory could not be read."); return 2; }
+  let listing: string[] | undefined; const lf = f.get("--source-listing");
+  if (lf) { try { listing = parseListing(readFileSync(lf, "utf8")); } catch { log("Refused: the source listing could not be read."); return 2; } }
+  let policy: AccessPolicy | null = null; const pf = f.get("--access-policy");
+  if (pf) { try { policy = parseAccessPolicy(readFileSync(pf, "utf8")); } catch (e) { log(e instanceof AccessPolicyError ? `Refused: ${e.message}` : "Refused: the access evidence could not be read."); return 2; } }
+  let recordFacts: RecordFacts | undefined = hooks.recordFacts; const rf = f.get("--record-facts");
+  if (rf) { try { recordFacts = parseRecordFacts(readFileSync(rf, "utf8")); } catch { log("Refused: the record list could not be read."); return 2; } }
+  if (!recordFacts) { log("Refused: an independent --record-facts list is required for every phase."); return 2; }
+
+  // the reviewed manifest and approval are required by the two phases that write
+  let reviewed: Manifest | undefined; let approval;
+  if (word === "transfer" || word === "transition") {
+    if (!manFile || !apprFile || !cpFile) { log("Refused: this phase needs --manifest (reviewed), --approval and --checkpoint. Nothing was changed."); return 2; }
+    try { reviewed = JSON.parse(readFileSync(manFile, "utf8")) as Manifest; approval = parseApproval(readFileSync(apprFile, "utf8")); }
+    catch (e) { log(e instanceof ApprovalError ? `Refused: ${e.message}` : "Refused: the manifest or the approval could not be read."); return 2; }
+    if (!policy && !hooks.makeFixtureTarget) { log("Refused: this phase needs --access-policy (the owner's list of who may read each company's files). Nothing was changed."); return 2; }
+  }
+
+  let target: CliTarget; let source: SourcePort;
+  try {
+    if (targetKind === "live") {
+      const gate = liveGate({ env, phase: word, manifestHash: reviewed?.hash ?? (manFile && existsSync(manFile) ? (JSON.parse(readFileSync(manFile, "utf8")) as Manifest).hash : undefined) });
+      if (!gate.ok) { log(`Refused: the live run is not switched on by the owner (${gate.open}). Nothing was contacted or changed.`); return 2; }
+      const live = await (hooks.live ?? (() => liveTargetFromEnv(env)))();
+      target = live.target; source = hooks.source ?? live.source;
+    } else {
+      const ctx = { policy, companyIds: [...new Set(rows.map((r) => r.companyId))] };
+      target = targetKind === "simulated" ? await simulatedTarget(ctx, f.get("--sim-state") ?? "", hooks, env) : (hooks.makeFixtureTarget ?? fixtureTarget)(ctx);
+      source = hooks.source ?? directorySource(objects!);
+    }
+  } catch (e) { log(e instanceof Error && e.message.startsWith("Refused:") ? e.message : "Refused: the target could not be prepared. Nothing was changed."); return 2; }
+
+  let checkpoints;
+  try { checkpoints = hooks.checkpoints ?? new FileCheckpoints(cpFile ?? `${inv}.phase-unused`); } catch (e) { log(`Refused: ${(e as Error).message}`); return 2; }
+  const writes = word === "transfer" || word === "transition";
+  const deps: MigrationDeps = { source, refs: target.refs, checkpoints: writes ? checkpoints : { get: () => undefined, set: () => undefined }, library: target.library, fetchImpl: target.fetchImpl, accessPolicy: target.accessPolicy ?? policy ?? undefined, actorId: MIGRATION_ACTOR, recordFacts,
+    onStage: (k, s) => { target.persist?.(); hooks.onStage?.(k, s); } };
+  log(`${word.toUpperCase()} on a ${targetKind} target.${targetKind === "live" ? "" : " Readiness rehearsal only."}`);
+  try {
+    if (word === "inventory") {
+      if (!manFile) { log("Refused: --manifest <output file> is required."); return 2; }
+      const m = await runInventory(deps, rows, listing);
+      write(manFile, m);
+      log(`Manifest ${m.hash.slice(0, 16)}: ${JSON.stringify(m.counts)}${m.listingProblems.length ? `; listing problems: ${m.listingProblems.join(", ")}` : ""}. Review it, then approve it by fingerprint. Nothing was written anywhere else.`);
+      return m.listingProblems.length ? 1 : 0;
+    }
+    if (word === "verify") {
+      const r = await runVerify(deps, rows, listing);
+      if (evFile) write(evFile, evidenceOf(r, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live" }));
+      log(`Result: ${JSON.stringify(r.totals)}`);
+      return r.retirementBlocked ? 1 : 0;
+    }
+    const out = await runGuarded(deps, rows, { reviewed: reviewed!, approval: approval!, phase: word, listing, now, concurrency: Number(f.get("--concurrency") ?? 1), lockFile: `${cpFile}.lock` });
+    if (out.refused) { log(`Stopped before any change: ${out.refused.join(", ")}.`); return 2; }
+    if (evFile) write(evFile, evidenceOf(out.report, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live" }));
+    log(`Result: ${JSON.stringify(out.report.totals)}`);
+    return out.report.retirementBlocked ? 1 : 0;
+  } catch { log("Interrupted. Re-run the same command to resume from the checkpoint file."); return 3; }
+  finally { target.persist?.(); await target.close?.(); }
+}

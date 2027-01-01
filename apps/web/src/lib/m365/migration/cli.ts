@@ -29,7 +29,7 @@ export type CliHooks = {
   log?: (line: string) => void;
 };
 
-class MemoryRefs implements RefStore {
+export class MemoryRefs implements RefStore {
   rows: (RefRow & { legacy: string | null })[] = [];
   /** Mirrors row 102's register: a source key already recorded is replayed ONLY for the exact same mapping; anything else is refused (never "success"). */
   async register(a: Parameters<RefStore["register"]>[0]) {
@@ -55,7 +55,7 @@ export function fixtureTarget(ctx: { policy: AccessPolicy | null; companyIds: st
 }
 
 /** Simulated target: DURABLE references in a disposable local Postgres (row 102 objects) and a simulated Microsoft whose state is kept in --sim-state between processes. */
-async function simulatedTarget(ctx: { policy: AccessPolicy | null; companyIds: string[] }, stateFile: string, hooks: CliHooks, env: Record<string, string | undefined>): Promise<CliTarget> {
+export async function simulatedTarget(ctx: { policy: AccessPolicy | null; companyIds: string[] }, stateFile: string, hooks: CliHooks, env: Record<string, string | undefined>): Promise<CliTarget> {
   let sql = hooks.sql; let close: (() => Promise<void>) | undefined;
   if (!sql) {
     const url = env.M365_MIGRATE_DATABASE_URL;
@@ -94,6 +94,7 @@ const STOP_WORDS = new Set(["copied", "verified", "registered"]);
  * Every result here is SIMULATED readiness. It never clears retirement: the evidence always says so, and the owner's own proof on the real tenant and database is a separate, later step.
  */
 export async function runCli(argv: string[], hooks: CliHooks = {}): Promise<number> {
+  if (argv[0] && !argv[0].startsWith("--")) return (await import("./phasesCli")).runPhaseCli(argv, hooks);       // the separate phases (D10) have their own command words
   const log = hooks.log ?? ((l: string) => console.log(l));
   const env = hooks.env ?? process.env;
   const p = parse(argv);

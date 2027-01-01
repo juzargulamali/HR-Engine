@@ -1,0 +1,274 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RlsTestDatabase } from "../src/harness";
+
+// Rows 132 and 133 (local proposal): D4 cross-company file assignees, D5 site-only file selections, D6 removal by the manager only, D8 completed projects take no new file,
+// D9 recoverable removal, D7 the external-share ledger. Fictional data; every action is taken as the real signed-in person under the normal app role.
+
+const id = () => randomUUID();
+const CO = { a: id(), b: id() };
+const U = { pm: id(), member: id(), other: id(), tech: id(), stranger: id(), sales: id() };
+const SQL_USERS = Object.entries(U).map(([k, v]) => `('${v}', '${k}@m365gov.ae')`).join(", ");
+type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const day = (n: number) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+describe("Microsoft 365 files: assignees, site selections, removal, completion, shares", () => {
+  const db = new RlsTestDatabase();
+  const admin = async <T = Row>(sql: string) => (await db.seed(sql)).rows as T[];
+  const call = async <T = Row>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (query) => (await query(`select ${expr} as v`)).rows[0] as { v: T })).v;
+  const svc = <T = Row>(actor: string, expr: string) => admin<{ v: T }>(`select ${expr} as v`).then((r) => r[0]!.v);
+  const visible = async (user: string, f: string) => (await db.asUserCommit(user, async (query) => (await query(`select count(*)::int n from proj_files where id = '${f}'`)).rows[0] as { n: number })).n === 1;
+  let P = "", WS = "", ACT = "", CREW = "";
+  let n = 0;
+  const cloud = async (name: string, project = P) => (await admin<{ id: string }>(
+    `insert into proj_files (project_id, kind, purpose, original_name, mime_type, size_bytes, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_origin)
+     values ('${project}', 'cloud', 'document', '${name}', 'application/pdf', 10, '${U.member}', '${WS}', 'item-${++n}', 'rev-${n}', 'etag-${n}', 'selected') returning id`))[0]!.id;
+  const live = async (f: string) => (await admin<{ d: string | null }>(`select deleted_at d from proj_files where id = '${f}'`))[0]!.d === null;
+  const events = async (event: string) => (await admin<{ n: number }>(`select count(*)::int n from proj_file_events where event = '${event}'`))[0]!.n;
+
+  beforeAll(async () => {
+    await db.setup();
+    await db.seed(`
+      insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
+      insert into companies (id, legal_name, country_code, default_currency) values ('${CO.a}', 'Fictional UAE', 'AE', 'AED'), ('${CO.b}', 'Fictional Poland', 'AE', 'AED');
+      insert into auth.users (id, email) values ${SQL_USERS};
+      insert into proj_company_settings (company_id, reference_code) values ('${CO.a}', 'UAE'), ('${CO.b}', 'POL');
+      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U.pm}', '${CO.a}', '{}'), ('${U.member}', '${CO.a}', '{}'), ('${U.other}', '${CO.a}', '{}'), ('${U.sales}', '${CO.a}', '{}');
+      insert into employees (user_id, employee_number, company_id, country_code, first_name, last_name, hire_date) values
+        ('${U.tech}', 'EMP-971', '${CO.a}', 'AE', 'Fictional', 'Tech', '2024-01-01'), ('${U.other}', 'EMP-972', '${CO.a}', 'AE', 'Fictional', 'Other', '2024-01-01'),
+        ('${U.stranger}', 'EMP-973', '${CO.b}', 'AE', 'Fictional', 'Stranger', '2024-01-01'), ('${U.sales}', 'EMP-974', '${CO.a}', 'AE', 'Fictional', 'Sales', '2024-01-01');
+    `);
+    P = (await admin<{ id: string }>(`insert into proj_projects (company_id, reference, name, kind, status, pm_user_id, created_by) values ('${CO.a}', 'UAE-P-2027-0971', 'Fictional Governance Job', 'internal', 'in_progress', '${U.pm}', '${U.pm}') returning id`))[0]!.id;
+    await admin(`
+      insert into proj_project_details (project_id, location, site_timezone, scope, technologies) values ('${P}', 'Fictional Hall', 'Asia/Dubai', null, '[]'::jsonb);
+      insert into proj_project_members (project_id, user_id, role) values ('${P}', '${U.pm}', 'pm'), ('${P}', '${U.member}', 'member');
+      insert into file_workspaces (company_id, scope_kind, scope_id, tenant_ref, site_ref, drive_ref, root_item_id, path_key, bound_by) values ('${CO.a}', 'project', '${P}', 't', 's', 'd', 'root-1', 'Projects/UAE-P-2027-0971', '${U.pm}');
+      insert into proj_sales_links (project_id, user_id, source) values ('${P}', '${U.sales}', 'added');
+    `);
+    WS = (await admin<{ id: string }>(`select id from file_workspaces where scope_id = '${P}'`))[0]!.id;
+    ACT = (await admin<{ id: string }>(`insert into proj_plan_items (project_id, plan, title, start_date, end_date, created_by) values ('${P}', 'site', 'Fictional install', '${day(0)}', '${day(2)}', '${U.pm}') returning id`))[0]!.id;
+    CREW = (await admin<{ id: string }>(`insert into proj_site_crew (project_id, plan_item_id, user_id, crew_role) values ('${P}', '${ACT}', '${U.tech}', 'installation') returning id`))[0]!.id;
+  });
+  afterAll(async () => db.teardown());
+
+  // ---- D4 ----
+  it("D4: an active employee of another company works on the project's files only once the manager adds them, and sees nothing else of the project", async () => {
+    const f = await cloud("plan-a.pdf");
+    expect(await visible(U.stranger, f)).toBe(false);
+    await expect(call(U.member, `proj_file_assignee_set('${P}', '${U.stranger}', true)`)).rejects.toThrow(/Only the Project Manager/);
+    expect(await call<Row>(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`)).toMatchObject({ outcome: "added" });
+    expect(await call<Row>(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`)).toMatchObject({ outcome: "unchanged" });
+    expect(await visible(U.stranger, f)).toBe(true);
+    // not the project itself, its members, its tasks or its budget
+    const seen = await db.asUserCommit(U.stranger, async (query) => ({
+      projects: (await query(`select count(*)::int n from proj_projects where id = '${P}'`)).rows[0].n,
+      members: (await query(`select count(*)::int n from proj_project_members where project_id = '${P}'`)).rows[0].n,
+    }));
+    expect(seen).toEqual({ projects: 0, members: 0 });
+    expect(await call<boolean>(U.stranger, `proj_can_view_details('${P}')`)).toBe(false);
+    expect(await call<boolean>(U.stranger, `proj_can_manage('${P}')`)).toBe(false);
+    // a person who is not an active employee cannot be added
+    await expect(call(U.pm, `proj_file_assignee_set('${P}', '${U.sales}', true)`)).resolves.toMatchObject({ outcome: "added" }); // sales is an employee of A: eligible
+    await admin(`update profiles set is_active = false where id = '${U.other}'`);
+    await expect(call(U.pm, `proj_file_assignee_set('${P}', '${U.other}', true)`)).rejects.toThrow(/active employee/);
+    await admin(`update profiles set is_active = true where id = '${U.other}'`);
+  });
+
+  it("D4: the assignee can record and open a working file (not restricted ones), and not add a link or a private file", async () => {
+    const f = await cloud("plan-b.pdf");
+    await admin(`insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref, cloud_files_enabled) values ('${CO.a}', true, 't', 's', 'd', true) on conflict (company_id) do update set microsoft_enabled = true, cloud_files_enabled = true, tenant_ref = 't', site_ref = 's', library_ref = 'd'`);
+    await admin(`insert into file_pilot_participants (company_id, user_id) values ('${CO.a}', '${U.stranger}'), ('${CO.a}', '${U.pm}'), ('${CO.a}', '${U.member}') on conflict do nothing;
+                 insert into file_pilot_scopes (company_id, scope_kind, scope_id) values ('${CO.a}', 'project', '${P}') on conflict do nothing`);
+    expect(await call<Row>(U.stranger, `proj_cloud_file_open('${f}')`)).toMatchObject({ file_id: f, revision: expect.stringContaining("rev") });
+    await expect(call(U.stranger, `proj_add_link('${P}', 'x', 'https://example.test/x', 'other')`)).rejects.toThrow();
+  });
+
+  it("D4: unassigning, or the person leaving, ends file access at the next request (nothing cached, no job)", async () => {
+    const f = await cloud("plan-c.pdf");
+    expect(await visible(U.stranger, f)).toBe(true);
+    expect(await call<Row>(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', false, 'moved off the job')`)).toMatchObject({ outcome: "removed" });
+    expect(await visible(U.stranger, f)).toBe(false);
+    await expect(call(U.stranger, `proj_cloud_file_open('${f}')`)).rejects.toThrow(/Not allowed/);
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`);
+    expect(await visible(U.stranger, f)).toBe(true);
+    await admin(`update employees set employment_status = 'terminated' where user_id = '${U.stranger}'`);
+    expect(await visible(U.stranger, f)).toBe(false);
+    await admin(`update employees set employment_status = 'active' where user_id = '${U.stranger}'`);
+    await admin(`update profiles set is_active = false where id = '${U.stranger}'`);
+    expect(await visible(U.stranger, f)).toBe(false);
+    await admin(`update profiles set is_active = true where id = '${U.stranger}'`);
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', false)`);
+  });
+
+  // ---- D6 + D9 ----
+  it("D6: a member uploads but cannot remove; the manager removes, it is recoverable, and the history records who", async () => {
+    const f = await cloud("member-upload.pdf");
+    await expect(call(U.member, `proj_remove_file('${f}')`)).rejects.toThrow(/Only the Project Manager/);
+    expect(await live(f)).toBe(true);
+    await call(U.pm, `proj_remove_file('${f}')`);
+    expect(await live(f)).toBe(false);
+    expect(await events("file_removed")).toBeGreaterThan(0);
+    const listed = await call<Row[]>(U.pm, `proj_files_removed_list('${P}')`);
+    expect(listed.some((r) => r.file_id === f)).toBe(true);
+    await expect(call(U.member, `proj_files_removed_list('${P}')`)).rejects.toThrow();
+    // restore: by the manager only, after the provider says the item is there
+    await expect(svc(U.member, `proj_file_restore('${U.member}', '${f}', 'present')`)).rejects.toThrow(/Only the Project Manager/);
+    expect(await svc<Row>(U.pm, `proj_file_restore('${U.pm}', '${f}', 'present')`)).toMatchObject({ outcome: "restored" });
+    expect(await live(f)).toBe(true);
+    expect(await svc<Row>(U.pm, `proj_file_restore('${U.pm}', '${f}', 'present')`)).toMatchObject({ outcome: "already_live" });
+  });
+
+  it("D9: a restore says why it cannot (missing, moved, denied, unreadable, changed, deleted) and never overwrites a live copy", async () => {
+    const f = await cloud("gone.pdf");
+    await call(U.pm, `proj_remove_file('${f}')`);
+    for (const state of ["missing", "moved", "denied", "unreadable", "changed", "deleted"]) {
+      expect(await svc<Row>(U.pm, `proj_file_restore('${U.pm}', '${f}', '${state}')`)).toMatchObject({ outcome: "refused", reason: state });
+      expect(await live(f)).toBe(false);
+    }
+    expect(await events("restore_refused")).toBeGreaterThanOrEqual(6);
+    await expect(svc(U.pm, `proj_file_restore('${U.pm}', '${f}', 'wat')`)).rejects.toThrow(/could not be read/);
+    // the same item and revision is recorded again while the first is removed: restoring the first must not create a second live row
+    const row = (await admin<Row>(`select cloud_workspace_id w, cloud_item_id i, cloud_revision r, cloud_etag e from proj_files where id = '${f}'`))[0]!;
+    await admin(`insert into proj_files (project_id, kind, purpose, original_name, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_origin)
+                 values ('${P}', 'cloud', 'document', 'gone.pdf', '${U.member}', '${row.w}', '${row.i}', '${row.r}', '${row.e}', 'selected')`);
+    expect(await svc<Row>(U.pm, `proj_file_restore('${U.pm}', '${f}', 'present')`)).toMatchObject({ outcome: "refused", reason: "duplicate" });
+  });
+
+  it("D6: evidence, submissions and links that use a file protect it, and the impact preview names them before anything is removed", async () => {
+    const f = await cloud("evidence.pdf");
+    await admin(`insert into proj_completions (project_id, evidence_type, file_id, completion_note, completed_by) values ('${P}', 'uploaded_confirmation', '${f}', 'Fictional', '${U.pm}')`);
+    const impact = await call<Row[]>(U.pm, `proj_files_removal_impact('${P}', array['${f}']::uuid[])`);
+    expect(impact[0]!.blocked_by).toContain("completion evidence");
+    await expect(call(U.pm, `proj_remove_file('${f}')`)).rejects.toThrow(/evidence|still used/);
+    expect(await live(f)).toBe(true);
+    await expect(call(U.member, `proj_files_removal_impact('${P}', array['${f}']::uuid[])`)).rejects.toThrow();
+    await admin(`update proj_completions set reopened_at = now() where file_id = '${f}'`);
+  });
+
+  // ---- D5 ----
+  it("D5: the manager picks files for one assignment; the technician reads only those, read-only, and only while it lasts", async () => {
+    const a = await cloud("for-tech.pdf"); const b = await cloud("not-for-tech.pdf");
+    await expect(call(U.member, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`)).rejects.toThrow(/Only the Project Manager/);
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`)).toMatchObject({ added: 1, withdrawn: 0 });
+    expect(await call<Row[]>(U.tech, `proj_my_site_files()`)).toEqual([expect.objectContaining({ file_id: a, name: "for-tech.pdf" })]);
+    expect(await call<Row>(U.tech, `proj_site_file_open('${a}')`)).toMatchObject({ file_id: a, read_only: true });
+    await expect(call(U.tech, `proj_site_file_open('${b}')`)).rejects.toThrow(/Not allowed/);
+    // nothing else opens to them: no table, no upload, no removal, no other file
+    expect(await visible(U.tech, a)).toBe(false);
+    await expect(call(U.tech, `proj_remove_file('${a}')`)).rejects.toThrow();
+    await expect(call(U.tech, `proj_site_file_select('${CREW}', array['${b}']::uuid[])`)).rejects.toThrow();
+    // replacing the selection withdraws what is not listed
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${b}']::uuid[])`)).toMatchObject({ added: 1, withdrawn: 1 });
+    await expect(call(U.tech, `proj_site_file_open('${a}')`)).rejects.toThrow(/Not allowed/);
+    expect((await call<Row[]>(U.tech, `proj_my_site_files()`)).map((r) => r.file_id)).toEqual([b]);
+    await call(U.pm, `proj_site_file_select('${CREW}', '{}'::uuid[])`);
+    expect(await call<Row[]>(U.tech, `proj_my_site_files()`)).toEqual([]);
+  });
+
+  it("D5: access stops at the end time, on cancellation, removal from the crew, leaving, completion and when the file is removed; a full member keeps their own rights; only ordinary files can be chosen", async () => {
+    const a = await cloud("timed.pdf");
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`);
+    const opens = () => call(U.tech, `proj_site_file_open('${a}')`).then(() => true, () => false);
+    expect(await opens()).toBe(true);
+    await admin(`update proj_plan_items set status = 'cancelled' where id = '${ACT}'`); expect(await opens()).toBe(false);
+    await admin(`update proj_plan_items set status = 'planned' where id = '${ACT}'`); expect(await opens()).toBe(true);
+    await admin(`update proj_plan_items set end_date = '${day(-1)}', start_date = '${day(-2)}' where id = '${ACT}'`); expect(await opens()).toBe(false);      // ended: no grace day
+    await admin(`update proj_plan_items set start_date = '${day(0)}', end_date = '${day(2)}' where id = '${ACT}'`); expect(await opens()).toBe(true);
+    await admin(`update proj_site_file_grants set expires_at = now() - interval '1 minute' where file_id = '${a}' and withdrawn_at is null`); expect(await opens()).toBe(false);
+    await admin(`update proj_site_file_grants set expires_at = now() + interval '1 day' where file_id = '${a}' and withdrawn_at is null`); expect(await opens()).toBe(true);
+    await admin(`update employees set employment_status = 'terminated' where user_id = '${U.tech}'`); expect(await opens()).toBe(false);
+    await admin(`update employees set employment_status = 'active' where user_id = '${U.tech}'`); expect(await opens()).toBe(true);
+    await admin(`update proj_projects set status = 'completed' where id = '${P}'`); expect(await opens()).toBe(false);
+    await admin(`update proj_projects set status = 'in_progress' where id = '${P}'`); expect(await opens()).toBe(true);
+    // removing the file ends the selection
+    await call(U.pm, `proj_remove_file('${a}')`); expect(await opens()).toBe(false);
+    await svc(U.pm, `proj_file_restore('${U.pm}', '${a}', 'present')`); expect(await opens()).toBe(false);      // a restore does not revive it
+    // removal from the crew
+    const b = await cloud("crewless.pdf");
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${b}']::uuid[])`);
+    await admin(`delete from proj_site_crew where id = '${CREW}'`);
+    await expect(call(U.tech, `proj_site_file_open('${b}')`)).rejects.toThrow(/Not allowed/);
+    CREW = (await admin<{ id: string }>(`insert into proj_site_crew (project_id, plan_item_id, user_id, crew_role) values ('${P}', '${ACT}', '${U.tech}', 'installation') returning id`))[0]!.id;
+    expect(await call<Row[]>(U.tech, `proj_my_site_files()`)).toEqual([]);      // the old selection did not come back with the new assignment
+    // ordinary working files only; a team member needs no selection; a limit of 20
+    const ev = await cloud("protected-use.pdf");
+    await admin(`insert into proj_completions (project_id, evidence_type, file_id, completion_note, completed_by) values ('${P}', 'uploaded_confirmation', '${ev}', 'Fictional', '${U.pm}')`);
+    await expect(call(U.pm, `proj_site_file_select('${CREW}', array['${ev}']::uuid[])`)).rejects.toThrow(/ordinary working files/);
+    await admin(`update proj_completions set reopened_at = now() where file_id = '${ev}'`);
+    await admin(`insert into proj_project_members (project_id, user_id, role) values ('${P}', '${U.tech}', 'member')`);
+    await expect(call(U.pm, `proj_site_file_select('${CREW}', array['${b}']::uuid[])`)).rejects.toThrow(/already has the project/);
+    await admin(`update proj_project_members set removed_at = now() where project_id = '${P}' and user_id = '${U.tech}'`);
+  });
+
+  // ---- D8 ----
+  it("D8: a completed project keeps reads, takes no new file, link, removal, restore, assignee or selection, and reopening restores the rules (removed people stay removed)", async () => {
+    const f = await cloud("before-completion.pdf"); const gone = await cloud("removed-before.pdf");
+    await call(U.pm, `proj_remove_file('${gone}')`);
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`);
+    await call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', false)`);
+    await admin(`update proj_projects set status = 'completed' where id = '${P}'`);
+    expect(await visible(U.member, f)).toBe(true);                                                              // view and download stay
+    await expect(cloud("new-after.pdf").then(() => db.asUserCommit(U.member, (q) => q(`insert into proj_files (project_id, kind, purpose, original_name, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_origin) values ('${P}', 'cloud', 'document', 'late.pdf', '${U.member}', '${WS}', 'late', 'late', 'late', 'selected')`)))).rejects.toThrow();
+    await expect(call(U.pm, `proj_remove_file('${f}')`)).rejects.toThrow(/read-only/);
+    await expect(svc(U.pm, `proj_file_restore('${U.pm}', '${gone}', 'present')`)).rejects.toThrow(/read-only/);
+    await expect(call(U.pm, `proj_file_assignee_set('${P}', '${U.stranger}', true)`)).rejects.toThrow(/read-only/);
+    await expect(call(U.pm, `proj_site_file_select('${CREW}', array['${f}']::uuid[])`)).rejects.toThrow(/read-only/);
+    await admin(`update proj_projects set status = 'in_progress' where id = '${P}'`);
+    expect(await svc<Row>(U.pm, `proj_file_restore('${U.pm}', '${gone}', 'present')`)).toMatchObject({ outcome: "restored" });
+    expect(await visible(U.stranger, f)).toBe(false);                                                           // the removed assignee was not revived
+  });
+
+  // ---- D7 ----
+  it("D7: sharing is off by default, refuses honestly, and only the manager or an allowed Sales employee can ever issue one", async () => {
+    const f = await cloud("for-client.pdf");
+    const begin = (user: string, file: string, to: string, key: string, days = 7) => svc<Row>(user, `proj_file_share_begin('${user}', '${file}', '${to}', '${key}', ${days})`);
+    await expect(begin(U.pm, f, "client@example.test", "key-aaaaaaaa")).rejects.toThrow(/not switched on/);
+    await admin(`insert into file_external_sharing_settings (company_id, enabled, policy_verified_at) values ('${CO.a}', true, now())`);
+    await expect(begin(U.member, f, "client@example.test", "key-bbbbbbbb")).rejects.toThrow(/Project Manager or a Sales employee/);
+    await expect(begin(U.sales, f, "client@example.test", "key-cccccccc")).rejects.toThrow(/Project Manager or a Sales employee/);       // linked, but not allowed yet
+    await expect(call(U.member, `proj_file_share_authorise('${P}', '${U.sales}', true)`)).rejects.toThrow(/Only the Project Manager/);
+    await call(U.pm, `proj_file_share_authorise('${P}', '${U.sales}', true)`);
+    await expect(begin(U.pm, f, "not-an-address", "key-dddddddd")).rejects.toThrow(/valid e-mail/);
+    await expect(begin(U.pm, f, "client@example.test", "key-eeeeeeee", 90)).rejects.toThrow(/between 1 and 30/);
+    const first = await begin(U.pm, f, "Client@Example.test", "key-ffffffff");
+    expect(first).toMatchObject({ repeat: false, status: "pending", revision: expect.stringContaining("rev") });
+    const days = (await admin<{ d: number }>(`select round(extract(epoch from (expires_at - issued_at)) / 86400)::int d from proj_file_shares where id = '${first.share_id}'`))[0]!.d;
+    expect(days).toBe(7);
+    // a repeat with the same key (a lost answer) is the same share, never a second one
+    expect(await begin(U.pm, f, "client@example.test", "key-ffffffff")).toMatchObject({ repeat: true, share_id: first.share_id });
+    await expect(begin(U.pm, f, "someone-else@example.test", "key-ffffffff")).rejects.toThrow(/used for something else/);
+    // success is recorded only when the provider proved binding, expiry and revocation
+    const weak = await begin(U.sales, f, "weak@example.test", "key-gggggggg");
+    expect(await svc<Row>(U.sales, `proj_file_share_confirm('${U.sales}', '${weak.share_id}', 'opaque-1', true, false, true)`)).toMatchObject({ outcome: "failed" });
+    expect((await admin<Row>(`select status, failure_reason, revoke_pending from proj_file_shares where id = '${weak.share_id}'`))[0]).toMatchObject({ status: "failed", failure_reason: "expiry_not_enforced", revoke_pending: true });
+    expect(await svc<Row>(U.pm, `proj_file_share_confirm('${U.pm}', '${first.share_id}', 'opaque-2', true, true, true)`)).toMatchObject({ outcome: "active" });
+    const shown = await call<Row[]>(U.pm, `proj_file_shares_list('${f}')`);
+    expect(shown.find((s) => s.share_id === first.share_id)).toMatchObject({ state: "active", recipient: "client@example.test" });
+    await expect(call(U.member, `proj_file_shares_list('${f}')`)).rejects.toThrow(/Not allowed/);
+    // expiry is shown from the clock, with no job
+    await admin(`update proj_file_shares set issued_at = now() - interval '10 days', expires_at = now() - interval '3 days' where id = '${first.share_id}'`);
+    expect((await call<Row[]>(U.pm, `proj_file_shares_list('${f}')`)).find((s) => s.share_id === first.share_id)!.state).toBe("expired");
+  });
+
+  it("D7: removing a file ends its shares, a restore does not revive them, withdrawal leaves an explicit revoke list, and protected or restricted material cannot be shared", async () => {
+    const f = await cloud("shared-then-removed.pdf");
+    const s = await svc<Row>(U.pm, `proj_file_share_begin('${U.pm}', '${f}', 'a@example.test', 'key-hhhhhhhh', 7)`);
+    await svc(U.pm, `proj_file_share_confirm('${U.pm}', '${s.share_id}', 'opaque-3', true, true, true)`);
+    await call(U.pm, `proj_remove_file('${f}')`);
+    expect((await admin<Row>(`select status, revoke_pending from proj_file_shares where id = '${s.share_id}'`))[0]).toMatchObject({ status: "withdrawn", revoke_pending: true });
+    expect((await svc<Row[]>(U.pm, `proj_file_shares_to_revoke('${U.pm}')`)).map((r) => r.share_id)).toContain(s.share_id);
+    await svc(U.pm, `proj_file_share_revoked('${U.pm}', '${s.share_id}')`);
+    await svc(U.pm, `proj_file_restore('${U.pm}', '${f}', 'present')`);
+    expect((await admin<Row>(`select status, revoke_pending from proj_file_shares where id = '${s.share_id}'`))[0]).toMatchObject({ status: "withdrawn", revoke_pending: false });
+    const ev = await cloud("evidence-share.pdf");
+    await admin(`insert into proj_completions (project_id, evidence_type, file_id, completion_note, completed_by) values ('${P}', 'uploaded_confirmation', '${ev}', 'Fictional', '${U.pm}')`);
+    await expect(svc(U.pm, `proj_file_share_begin('${U.pm}', '${ev}', 'b@example.test', 'key-iiiiiiii', 7)`)).rejects.toThrow(/cannot be shared/);
+    await admin(`update proj_completions set reopened_at = now() where file_id = '${ev}'`);
+    // the tables are closed to every app role (the test harness grants table privileges broadly, so what is proven here is that row security shows nothing)
+    for (const t of ["proj_file_shares", "proj_file_events", "proj_file_assignees", "proj_site_file_grants", "proj_file_share_authorised", "file_external_sharing_settings"]) {
+      expect(Number(await call(U.pm, `(select count(*) from ${t})`))).toBe(0);
+    }
+    // the history cannot be altered
+    await expect(admin(`update proj_file_events set event = 'file_removed'`)).rejects.toThrow(/append-only/);
+  });
+});

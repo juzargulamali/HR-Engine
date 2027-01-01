@@ -1,0 +1,102 @@
+// D10: the REVIEWED INVENTORY (manifest). A fresh, read-only pass over the old store that classifies every object and fingerprints what the owner will approve. A later transfer is bound to it:
+// if any byte, class, company, library identity or approval differs, the run stops BEFORE anything is written. Restricted evidence: opaque row ids (hash of the old key), counts and identities of
+// approved libraries; never a file name, path, address, person or pay value. Pure apart from the ports it is given (all read-only).
+import { sha256Hex } from "../hash";
+import { GROUP_OF, type AccessGroup } from "../private-store";
+import { rowId } from "./checkpoints";
+import { ambiguousMappings, classify, pathOwnerConflict, reconcileInventory, rowRefusal, type MigrationDeps, type MigrationRow } from "./migrate";
+import { rowProblem } from "./validity";
+
+export type RowClass =
+  | "ready" | "already_migrated" | "removed" | "orphaned" | "in_progress" | "shared_path" | "quarantined" | "temporary" | "missing" | "conflicting" | "invalid" | "record_unproven";
+/** Only these are ever copied. Every other class is HELD for a named owner and blocks retirement. */
+export const COPYABLE: RowClass[] = ["ready", "already_migrated"];
+export type ManifestRow = { id: string; module: string; company: string; family: string; class: RowClass; sha256: string | null; size: number | null; hold: boolean };
+export type LibraryIdentity = { company: string; group: AccessGroup; tenantHash: string; siteHash: string; driveHash: string; rootHash: string };
+export type Manifest = { version: 1; rows: ManifestRow[]; libraries: LibraryIdentity[]; counts: Record<string, number>; listingProblems: string[]; hash: string };
+
+export const QUARANTINE_BUCKETS = ["crm-quarantine", "proj-quarantine"];
+const TEMP = /(^|\/)(tmp|temp|\.tmp)(\/|$)|\.(part|tmp|crdownload)$/i;
+const short = (v: string) => sha256Hex(new TextEncoder().encode(v)).slice(0, 16);
+export const manifestHash = (m: Pick<Manifest, "rows" | "libraries" | "listingProblems">) =>
+  sha256Hex(new TextEncoder().encode(JSON.stringify({ r: [...m.rows].sort((a, b) => a.id.localeCompare(b.id)), l: [...m.libraries].sort((a, b) => `${a.company}${a.group}`.localeCompare(`${b.company}${b.group}`)), p: m.listingProblems })));
+
+/** Classify ONE row with reads only. Never copies, never registers. Order matters: the most specific reason wins and every reason but "ready" is a hold. */
+export async function classifyRow(deps: MigrationDeps, rows: MigrationRow[], r: MigrationRow, ctx = { klass: classify(rows), amb: ambiguousMappings(rows) }): Promise<{ class: RowClass; sha256: string | null; size: number | null }> {
+  const none = (c: RowClass) => ({ class: c, sha256: null, size: null });
+  if (QUARANTINE_BUCKETS.includes(r.bucket)) return none("quarantined");
+  if (TEMP.test(r.path)) return none("temporary");
+  const k = ctx.klass.get(`${r.key}#${r.recordId}`)!;
+  if (k === "removed") return none("removed");
+  if (k === "orphan") return none("orphaned");
+  if (k === "in_progress") return none("in_progress");
+  if (k === "shared") return none("shared_path");
+  if (pathOwnerConflict(r) || ctx.amb.has(r.key)) return none("conflicting");
+  if (rowProblem(r)) return none("invalid");
+  const bytes = await deps.source.read(r.bucket, r.path);
+  if (!bytes) return none("missing");
+  const fingerprint = { sha256: sha256Hex(bytes), size: bytes.length };
+  const refusal = await rowRefusal(deps, r);
+  if (refusal) return { class: refusal[0] === "record_unproven" ? "record_unproven" : "conflicting", ...fingerprint };
+  const mapped = deps.refs.bySource ? await deps.refs.bySource(r.key) : null;
+  if (mapped) return { class: mapped.sha256 === fingerprint.sha256 && mapped.size_bytes === fingerprint.size ? "already_migrated" : "conflicting", ...fingerprint };
+  return { class: "ready", ...fingerprint };
+}
+
+export async function buildManifest(deps: MigrationDeps, rows: MigrationRow[], listing: string[] | undefined): Promise<Manifest> {
+  const ctx = { klass: classify(rows), amb: ambiguousMappings(rows) };
+  const out: ManifestRow[] = [];
+  for (const r of rows) {
+    const c = await classifyRow(deps, rows, r, ctx);
+    out.push({ id: rowId(r.key), module: r.module, company: r.companyId.toLowerCase(), family: r.family, class: c.class, sha256: c.sha256, size: c.size, hold: !COPYABLE.includes(c.class) });
+  }
+  // the identity of every approved library the run would write to: read through the SAME resolution as the app; only hashes are kept
+  const libraries: LibraryIdentity[] = [];
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const group = GROUP_OF[r.family]; const key = `${r.companyId.toLowerCase()}|${group}`;
+    if (!group || seen.has(key)) continue; seen.add(key);
+    const l = await deps.library(group, r.companyId);
+    if (l.ok) libraries.push({ company: r.companyId.toLowerCase(), group, tenantHash: short(l.lib.tenantRef), siteHash: short(l.lib.siteRef), driveHash: short(l.lib.driveId), rootHash: short(l.lib.rootItemId) });
+  }
+  const counts: Record<string, number> = {};
+  for (const m of out) counts[m.class] = (counts[m.class] ?? 0) + 1;
+  const listingProblems = reconcileInventory(rows, listing);
+  const base = { rows: out, libraries, listingProblems };
+  return { version: 1, ...base, counts, hash: manifestHash(base) };
+}
+
+// ---- the owner's approval of ONE reviewed manifest, for named phases, until a time ----
+export type Approval = { version: 1; manifestHash: string; approvedBy: string; approvedAt: string; expiresAt: string; phases: ("transfer" | "transition")[] };
+export class ApprovalError extends Error {}
+export function parseApproval(text: string): Approval {
+  let d: Partial<Approval> | null; try { d = JSON.parse(text); } catch { throw new ApprovalError("The approval file is not valid JSON."); }
+  if (!d || d.version !== 1 || typeof d.manifestHash !== "string" || !/^[0-9a-f]{64}$/.test(d.manifestHash) || typeof d.approvedBy !== "string" || d.approvedBy.trim().length < 2 || /@|https?:/.test(d.approvedBy)
+      || Number.isNaN(Date.parse(String(d.approvedAt))) || Number.isNaN(Date.parse(String(d.expiresAt))) || !Array.isArray(d.phases) || d.phases.length === 0 || d.phases.some((p) => p !== "transfer" && p !== "transition"))
+    throw new ApprovalError("The approval must name the reviewed manifest, a named approver (a role or name, no address), when it was given, when it ends and the phases it covers.");
+  return d as Approval;
+}
+
+export type Drift = "approval_wrong_manifest" | "approval_expired" | "approval_not_for_phase" | "source_changed" | "class_changed" | "library_changed" | "target_unresolved" | "listing_unreconciled" | "row_set_changed";
+/** Compare a FRESH manifest with the reviewed one and the approval. Any entry means: stop, write nothing. */
+export function driftOf(reviewed: Manifest, fresh: Manifest, approval: Approval, phase: "transfer" | "transition", now: Date): Drift[] {
+  const out = new Set<Drift>();
+  if (approval.manifestHash !== reviewed.hash) out.add("approval_wrong_manifest");
+  if (Date.parse(approval.expiresAt) <= now.getTime() || Date.parse(approval.approvedAt) > now.getTime()) out.add("approval_expired");
+  if (!approval.phases.includes(phase)) out.add("approval_not_for_phase");
+  if (fresh.listingProblems.length) out.add("listing_unreconciled");
+  const before = new Map(reviewed.rows.map((r) => [r.id, r]));
+  if (fresh.rows.length !== reviewed.rows.length || fresh.rows.some((r) => !before.has(r.id))) out.add("row_set_changed");
+  for (const r of fresh.rows) {
+    const b = before.get(r.id); if (!b) continue;
+    // in the transition phase a row the transfer already registered is "already_migrated" where the reviewed manifest said "ready": that is progress, not drift
+    const progressed = phase === "transition" && b.class === "ready" && r.class === "already_migrated";
+    if (b.sha256 !== r.sha256 || b.size !== r.size) { if (!progressed || b.sha256 !== r.sha256) out.add("source_changed"); }
+    if (b.class !== r.class && !progressed) out.add("class_changed");
+  }
+  const lib = (m: Manifest) => new Map(m.libraries.map((l) => [`${l.company}|${l.group}`, JSON.stringify(l)]));
+  const a = lib(reviewed), b = lib(fresh);
+  for (const [k, v] of a) { if (!b.has(k)) out.add("target_unresolved"); else if (b.get(k) !== v) out.add("library_changed"); }
+  for (const k of b.keys()) if (!a.has(k)) out.add("library_changed");
+  return [...out];
+}

@@ -7,7 +7,9 @@ import { adminClient } from "./context";
 import { readStorageMode } from "./storage-mode";
 import { issueUploadAttempt, checkUploadAttempt } from "./uploadAttempt";
 import { resolveApprovedLibrary } from "./approved-library";
-import { MSG, RefConflict, type AccessGroup, type PrivateDeps, type PrivateLibrary, type RefRow, type RefStore } from "./private-store";
+import { MSG, type AccessGroup, type PrivateDeps, type PrivateLibrary } from "./private-store";
+import { createRpcRefStore } from "./rpc-refs";
+export { createRpcRefStore };
 
 // The server wiring of private-store.ts: the mode from the database, the approved library of an access group from the environment (and checked by the database when a reference is
 // recorded), the Microsoft adapter, the reference store over the service-role functions of row 102, and the server-issued upload attempt. NOT a server action file.
@@ -35,29 +37,6 @@ export function readRegisteredApp(env: Record<string, string | undefined>): Regi
 }
 const providers = new Map<string, () => Promise<string>>();
 const token = (tenantId: string, clientId: string) => { const k = `${tenantId}/${clientId}`; if (!providers.has(k)) providers.set(k, createGraphTokenProvider({ tenantId, clientId })); return providers.get(k)!; };
-
-export function createRpcRefStore(admin: SupabaseClient): RefStore {
-  return {
-    async register(a) {
-      const r = await admin.rpc("file_private_ref_register", { p_actor: a.actor, p_company: a.company, p_family: a.family, p_record: a.record, p_slot: a.slot, p_purpose: a.purpose, p_tenant: a.lib.tenantRef, p_site: a.lib.siteRef, p_drive: a.lib.driveId, p_root: a.lib.rootItemId, p_item: a.itemId, p_version: a.versionId, p_size: a.size, p_sha256: a.sha256, p_mime: a.mime, p_opaque: a.opaque, p_submission: a.submission, p_legacy_source: a.legacySource ?? null, p_replace: a.replace, p_destination: a.destination ?? null });
-      if (r.error?.code === "23505") throw new RefConflict(r.error.message);
-      if (r.error || typeof r.data !== "string") throw new Error("reference not recorded");
-      return r.data;
-    },
-    async current(family, record, slot) {
-      const r = await admin.rpc("file_private_ref_current", { p_family: family, p_record: record, p_slot: slot });
-      if (r.error) throw new Error("reference unreadable");
-      const rows = (r.data ?? []) as RefRow[];
-      return rows[0] ?? null;
-    },
-    async bySource(legacyKey) {
-      const r = await admin.rpc("file_private_ref_by_source", { p_source: legacyKey });
-      if (r.error) throw new Error("reference unreadable");
-      return (((r.data ?? []) as RefRow[])[0]) ?? null;
-    },
-    async remove(actor, refId) { const r = await admin.rpc("file_private_ref_remove", { p_actor: actor, p_ref: refId }); if (r.error) throw new Error("reference not removed"); return r.data === true; },
-  };
-}
 
 const localUploadFetch: typeof fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
