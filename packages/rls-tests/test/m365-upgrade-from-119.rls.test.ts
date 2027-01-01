@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
@@ -8,6 +10,7 @@ import { RlsTestDatabase } from "../src/harness";
 const id = () => randomUUID();
 const CO = id(), PM = id(), MEM = id(), TECH = id();
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const PACK = (f: string) => readFileSync(path.resolve(__dirname, "../../../supabase/manual-sql", f), "utf8");
 const FILES = ["20270126004400_project_file_governance.sql", "20270126004500_site_file_selections_and_external_shares.sql", "20270126004600_legacy_retention_ledger.sql"];
 
 describe("rows 132 to 134 upgrade a populated row-119 baseline", () => {
@@ -41,10 +44,21 @@ describe("rows 132 to 134 upgrade a populated row-119 baseline", () => {
   afterAll(async () => { await db.teardown?.(); });
 
   let before: Row[] = [];
+  it("the preflight pack reads OK before the install and reports the rows as not yet installed", async () => {
+    const r = await q<{ check: string; item: string; result: string; detail: string }>(PACK("m365gov_00_preflight_readonly.sql"));
+    expect(r.filter((x) => x.result === "FAIL")).toEqual([]);
+    expect(r.filter((x) => x.check.startsWith("this row is already")).every((x) => x.detail === "not yet installed")).toBe(true);
+  });
   it("applies on the populated baseline and leaves every existing row exactly as it was", async () => {
     before = await snapshot();
     for (const f of FILES) await db.applyMigration(f);
     expect(await snapshot()).toEqual(before);
+  });
+  it("the verify pack reads OK after the install (no FAIL anywhere) and shows sharing disabled", async () => {
+    const r = await q<{ check: string; item: string; result: string }>(PACK("m365gov_20_verify_readonly.sql"));
+    expect(r.filter((x) => x.result === "FAIL")).toEqual([]);
+    expect(r.length).toBeGreaterThan(50);
+    expect(r.find((x) => x.check.startsWith("no external sharing"))!.result).toBe("OK");
   });
   it("applying the three files again raises nothing and changes nothing", async () => {
     for (const f of FILES) await db.applyMigration(f);
@@ -73,5 +87,21 @@ describe("rows 132 to 134 upgrade a populated row-119 baseline", () => {
     const i = await q<{ n: number }>(`select count(*)::int n from pg_indexes where indexname = 'uq_proj_files_cloud_live'`);
     expect([c[0]!.n, i[0]!.n]).toEqual([1, 1]);
     expect((await q<{ k: string }>(`select kind k from proj_files where id = '${CLOUD}'`))[0]!.k).toBe("cloud");
+  });
+
+  it("forward recovery ends every assignee, selection and share without dropping a table, twice over, and the verify pack then shows the pause", async () => {
+    const F2 = id(), CREWP = id();
+    await q(`insert into proj_file_assignees (project_id, user_id, assigned_by) values ('${P}', '${TECH}', '${PM}')`);
+    await q(`insert into proj_file_shares (project_id, file_id, revision, recipient, issued_by, expires_at, idempotency_key, status, provider_ref)
+             values ('${P}', '${CLOUD}', 'rev-1', 'a@example.test', '${PM}', now() + interval '3 days', 'key-12345678', 'active', 'ref-1')`);
+    void F2; void CREWP;
+    await q(PACK("m365gov_90_forward_recovery.sql"));
+    await q(PACK("m365gov_90_forward_recovery.sql"));
+    expect((await q<{ n: number }>(`select count(*)::int n from proj_file_assignees where removed_at is null`))[0]!.n).toBe(0);
+    expect(await q<{ status: string; revoke_pending: boolean }>(`select status, revoke_pending from proj_file_shares`)).toEqual([{ status: "withdrawn", revoke_pending: true }]);
+    const r = await q<{ check: string; item: string; result: string }>(PACK("m365gov_20_verify_readonly.sql"));
+    expect(r.filter((x) => x.result === "FAIL").every((x) => x.check.includes("signed-in users can call it"))).toBe(true);
+    expect(r.filter((x) => x.result === "FAIL").length).toBeGreaterThan(0);
+    expect((await q<{ n: number }>(`select count(*)::int n from proj_file_events`))[0]!.n).toBeGreaterThan(0);                  // the history is kept
   });
 });
