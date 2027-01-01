@@ -6,7 +6,7 @@ import { AccessPolicyError, parseAccessPolicy, type AccessPolicy } from "./acces
 import { FileCheckpoints } from "./checkpoints";
 import { evidenceOf } from "./evidence";
 import { InventoryError, parseInventory, parseListing, parseRecordFacts } from "./inventory";
-import { ApprovalError, parseApproval, type Manifest } from "./manifest";
+import { ApprovalError, manifestHash, parseApproval, type Manifest } from "./manifest";
 import { MIGRATION_ACTOR } from "./pgRefs";
 import { findingsOf, runGuarded, runInventory, runVerify } from "./phases";
 import { eligibilityReport, type RetentionLedger } from "./retention";
@@ -20,7 +20,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 const WORDS = ["readiness", "inventory", "transfer", "transition", "verify", "retention"] as const;
 type Word = typeof WORDS[number];
-const KNOWN = new Set(["--target", "--inventory", "--objects", "--checkpoint", "--evidence", "--access-policy", "--source-listing", "--sim-state", "--record-facts", "--manifest", "--approval", "--ledger", "--transition-verified-at", "--cutover-accepted-at", "--concurrency"]);
+const KNOWN = new Set(["--target", "--inventory", "--objects", "--checkpoint", "--evidence", "--access-policy", "--source-listing", "--sim-state", "--record-facts", "--manifest", "--approval", "--ledger", "--later-change-at", "--recovery-open", "--transition-verified-at", "--cutover-accepted-at", "--concurrency"]);
 const write = (file: string, data: unknown) => { const tmp = `${file}.tmp`; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, file); };
 
 export type PhaseHooks = CliHooks & { now?: () => Date; live?: () => Promise<LiveTarget>; readiness?: { admin: Pick<SupabaseClient, "rpc" | "from">; tenantId: string; probe?: Probe } };
@@ -58,19 +58,25 @@ export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promi
   if (word === "retention") {
     const ledgerFile = f.get("--ledger"), manFile = f.get("--manifest"), evFile = f.get("--evidence");
     if (!ledgerFile || !manFile || !evFile) { log("Refused: retention needs --ledger, --manifest and --evidence (the latest verify evidence)."); return 2; }
-    let man: Manifest, ev: { totals?: Record<string, number> };
-    try { man = JSON.parse(readFileSync(manFile, "utf8")) as Manifest; ev = JSON.parse(readFileSync(evFile, "utf8")); } catch { log("Refused: the manifest or the evidence could not be read."); return 2; }
-    let ledger: RetentionLedger = existsSync(ledgerFile) ? JSON.parse(readFileSync(ledgerFile, "utf8")) : { manifestHash: man.hash, transitionVerifiedAt: null, cutoverAcceptedAt: null };
-    if (ledger.manifestHash !== man.hash) { log("Refused: the ledger belongs to a different manifest."); return 2; }
-    const tv = f.get("--transition-verified-at"), ca = f.get("--cutover-accepted-at");
-    for (const x of [tv, ca]) if (x !== undefined && Number.isNaN(Date.parse(x))) { log("Refused: a date is not valid."); return 2; }
-    if (tv) ledger = { ...ledger, transitionVerifiedAt: tv };
-    if (ca) ledger = { ...ledger, cutoverAcceptedAt: ca };             // the owner's accepted cutover is only ever what the owner states here; the tool never infers it
+    let man: Manifest, ev: Record<string, unknown>;
+    try { man = JSON.parse(readFileSync(manFile, "utf8")) as Manifest; ev = JSON.parse(readFileSync(evFile, "utf8")) as Record<string, unknown>; } catch { log("Refused: the manifest or the evidence could not be read."); return 2; }
+    if (!man || typeof man.hash !== "string" || !Array.isArray(man.rows) || manifestHash(man) !== man.hash) { log("Refused: the manifest is not the one that was reviewed (its fingerprint does not match)."); return 2; }
+    let ledger: RetentionLedger;
+    try { ledger = existsSync(ledgerFile) ? JSON.parse(readFileSync(ledgerFile, "utf8")) as RetentionLedger : { manifestHash: man.hash, transitionVerifiedAt: null, cutoverAcceptedAt: null, lastChangeAt: null }; } catch { log("Refused: the ledger could not be read."); return 2; }
+    if (!ledger || ledger.manifestHash !== man.hash) { log("Refused: the ledger belongs to a different manifest."); return 2; }
+    const tv = f.get("--transition-verified-at"), ca = f.get("--cutover-accepted-at"), lc = f.get("--later-change-at");
+    for (const x of [tv, ca, lc]) if (x !== undefined && (Number.isNaN(Date.parse(x)) || Date.parse(x) > now.getTime() + 5 * 60_000)) { log("Refused: a date is not valid or is in the future."); return 2; }
+    // a recorded date is never moved: a correction is a new manifest, so the 30 days cannot be shortened by editing a date. The latest-change date only moves forward.
+    if (tv) { if (ledger.transitionVerifiedAt && ledger.transitionVerifiedAt !== tv) { log("Refused: the verified transition date is already recorded."); return 2; } ledger = { ...ledger, transitionVerifiedAt: tv }; }
+    if (ca) { if (ledger.cutoverAcceptedAt && ledger.cutoverAcceptedAt !== ca) { log("Refused: the cutover date is already recorded."); return 2; } ledger = { ...ledger, cutoverAcceptedAt: ca }; }      // the owner's accepted cutover is only ever what the owner states here; the tool never infers it
+    if (lc) ledger = { ...ledger, lastChangeAt: ledger.lastChangeAt && Date.parse(ledger.lastChangeAt) > Date.parse(lc) ? ledger.lastChangeAt : lc };
     write(ledgerFile, ledger);
-    const rep = eligibilityReport(ledger, findingsOf(ev.totals ?? {}, man.rows.filter((r) => r.hold).length), now);
-    log(JSON.stringify(rep));
+    const openRecovery = f.get("--recovery-open") === undefined ? null : Number(f.get("--recovery-open"));
+    const { findings, refusal } = findingsOf(ev, man, openRecovery);
+    const rep = eligibilityReport(ledger, findings, now);
+    log(JSON.stringify(refusal ? { ...rep, reasons: [...rep.reasons, "evidence_refused"], evidenceNote: refusal } : rep));
     log("This is a REPORT for a separate owner decision. Nothing was deleted and nothing can be deleted by this tool.");
-    return rep.eligibleForOwnerReview ? 0 : 1;
+    return rep.eligibleForOwnerReview && !refusal ? 0 : 1;
   }
 
   const targetKind = f.get("--target");
@@ -126,13 +132,14 @@ export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promi
     }
     if (word === "verify") {
       const r = await runVerify(deps, rows, listing);
-      if (evFile) write(evFile, evidenceOf(r, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live" }));
+      let mh: string | undefined; if (manFile && existsSync(manFile)) { try { mh = (JSON.parse(readFileSync(manFile, "utf8")) as Manifest).hash; } catch { mh = undefined; } }
+      if (evFile) write(evFile, evidenceOf(r, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live", manifestHash: mh, generatedAt: now.toISOString() }));
       log(`Result: ${JSON.stringify(r.totals)}`);
       return r.retirementBlocked ? 1 : 0;
     }
     const out = await runGuarded(deps, rows, { reviewed: reviewed!, approval: approval!, phase: word, listing, now, concurrency: Number(f.get("--concurrency") ?? 1), lockFile: `${cpFile}.lock` });
     if (out.refused) { log(`Stopped before any change: ${out.refused.join(", ")}.`); return 2; }
-    if (evFile) write(evFile, evidenceOf(out.report, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live" }));
+    if (evFile) write(evFile, evidenceOf(out.report, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live", manifestHash: reviewed?.hash, generatedAt: now.toISOString() }));
     log(`Result: ${JSON.stringify(out.report.totals)}`);
     return out.report.retirementBlocked ? 1 : 0;
   } catch { log("Interrupted. Re-run the same command to resume from the checkpoint file."); return 3; }

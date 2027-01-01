@@ -13,6 +13,7 @@ import { buildManifest, driftOf, parseApproval, type Approval, type Manifest } f
 import { acquireLock, findingsOf, runGuarded, runInventory, runVerify } from "./phases";
 import { earliestReview, eligibilityReport, retentionStart } from "./retention";
 import { recoveryFor } from "./recovery";
+import { integrityOf } from "./evidence";
 import { listAllKeys, ListingError, supabaseLister, type ObjectLister } from "./listing";
 import { liveGate, liveTarget } from "./live";
 import { runPhaseCli } from "./phasesCli";
@@ -130,6 +131,31 @@ describe("D10 transfer and transition: separate phases bound to a reviewed manif
     seen[1] = { ...seen[1]!, state: "removed" }; const o3 = await runGuarded(deps(), [rows[0]!, { ...rows[1]!, state: "removed" }], { reviewed: m, approval: approve(m), phase: "transfer", listing });
     expect(o3.refused).toContain("class_changed"); expect(uploads).toBe(0);
   });
+  it("an approved row is bound to its company, record, slot, audience, destination and revision: swapping two rows' mappings stops BEFORE any write, a legitimate resume still works", async () => {
+    const a = put(row(1, { companyId: C, key: `employee-documents/${C}/e1/a1.pdf`, path: `${C}/e1/a1.pdf` })); const b = put(row(2, { companyId: C2, key: `employee-documents/${C2}/e2/b2.pdf`, path: `${C2}/e2/b2.pdf` }));
+    const rows = [a, b]; const listing = rows.map((r) => r.key);
+    const m = await runInventory(deps(), rows, listing);
+    expect(new Set(m.libraries.map((l) => `${l.company}|${l.group}`))).toEqual(new Set([`${C}|hr`, `${C2}|hr`]));        // the SAME two libraries before and after the swap: the old comparison saw no difference
+    const appr = approve(m);
+    const swapped = [{ ...a, companyId: C2 }, { ...b, companyId: C }];
+    const o = await runGuarded(deps(), swapped, { reviewed: m, approval: appr, phase: "transfer", listing });
+    expect(o.refused).toContain("binding_changed"); expect(uploads).toBe(0); expect(refs.rows).toHaveLength(0); expect(cp.map.size).toBe(0);
+    // the comparison itself, with nothing else different: two manifests with the same libraries, classes, hashes and sizes, and only the two rows' companies swapped
+    const twin: Manifest = { ...m, rows: m.rows.map((r, i) => ({ ...r, company: m.rows[1 - i]!.company, destination: m.rows[1 - i]!.destination })) };
+    expect(driftOf(m, twin, appr, "transfer", new Date())).toEqual(["binding_changed"]);
+    // each of the other bound fields on its own
+    for (const change of [{ recordId: rec(77) }, { slot: "other" }, { purpose: "passport" }, { family: "hr_letter" as Family }]) {
+      const o2 = await runGuarded(deps(), [{ ...a, ...change }, b], { reviewed: m, approval: appr, phase: "transfer", listing });
+      expect(o2.refused, JSON.stringify(change)).toBeTruthy(); expect(uploads).toBe(0);
+    }
+    // nothing changed: the approved run goes ahead, is interrupted, and resumes under the SAME approval
+    lost = true;
+    await runGuarded(deps(), rows, { reviewed: m, approval: appr, phase: "transfer", listing }).catch(() => undefined);
+    const resumed = await runGuarded(deps(), rows, { reviewed: m, approval: appr, phase: "transfer", listing });
+    expect(resumed.refused ?? []).toEqual([]); expect(resumed.report!.totals).toEqual({ copied_verified: 2 });
+    const trans = await runGuarded(deps(), rows, { reviewed: m, approval: approve(m, { phases: ["transfer", "transition"] }), phase: "transition", listing });      // the transition phase carries the same binding
+    expect(trans.refused ?? []).toEqual([]); expect(refs.rows.filter((r) => r.state === "confirmed").length).toBe(2);
+  });
   it("stops on a wrong or missing destination, a permission/library change, a stale or mis-targeted approval and a stale listing", async () => {
     const { rows, listing } = set(1);
     const m = await runInventory(deps(), rows, listing);
@@ -195,7 +221,7 @@ describe("D10 approval file, retention and recovery", () => {
     expect(retentionStart({ ...L, cutoverAcceptedAt: "2027-01-20T09:00:00Z" })!.toISOString()).toBe("2027-02-01T10:00:00.000Z");
     expect(retentionStart({ ...L, cutoverAcceptedAt: null })).toBeNull();
     expect(earliestReview(retentionStart(L)!).toISOString()).toBe("2027-03-12T09:00:00.000Z");
-    const clean = { changed: 0, unresolved: 0, failed: 0, recovery: 0, holds: 0, copiedNotTransitioned: 0 };
+    const clean = { changed: 0, unresolved: 0, failed: 0, recovery: 0, holds: 0, copiedNotTransitioned: 0, verifiedRows: 8, manifestRows: 8, evidenceLive: true, evidenceAt: "2027-03-01T00:00:00Z" };
     const early = eligibilityReport(L, clean, new Date("2027-03-12T08:59:59Z"));
     expect(early).toMatchObject({ eligibleForOwnerReview: false, reasons: ["thirty_days_not_complete"], action: "none", deletes: 0 });
     const day30 = eligibilityReport(L, clean, new Date("2027-03-12T09:00:00Z"));
@@ -203,8 +229,37 @@ describe("D10 approval file, retention and recovery", () => {
     for (const k of ["changed", "unresolved", "failed", "recovery", "holds", "copiedNotTransitioned"] as const) expect(eligibilityReport(L, { ...clean, [k]: 1 }, new Date("2027-06-01T00:00:00Z")).eligibleForOwnerReview).toBe(false);
     expect(eligibilityReport({ ...L, cutoverAcceptedAt: null }, clean, new Date("2027-06-01T00:00:00Z")).reasons).toContain("write_cutover_not_accepted");
   });
+  it("review is refused for missing or partial totals, a recovery count of one, simulated or stale evidence and a malformed date; a later change restarts the 30 days and is never earlier", () => {
+    const L = { manifestHash: "h", transitionVerifiedAt: "2027-02-01T10:00:00Z", cutoverAcceptedAt: "2027-02-10T09:00:00Z" };
+    const good = { changed: 0, unresolved: 0, failed: 0, recovery: 0, holds: 0, copiedNotTransitioned: 0, verifiedRows: 8, manifestRows: 8, evidenceLive: true, evidenceAt: "2027-03-01T00:00:00Z" };
+    const later = new Date("2027-06-01T00:00:00Z"); const why = (l: typeof L & { lastChangeAt?: string | null }, f: unknown) => eligibilityReport(l, f as never, later).reasons;
+    expect(why(L, good)).toEqual([]);
+    expect(why(L, null)).toEqual(["findings_incomplete"]);
+    expect(why(L, { ...good, changed: undefined })).toEqual(["findings_incomplete"]);                    // a missing count is never zero
+    expect(why(L, { ...good, verifiedRows: 7 })).toEqual(["totals_incomplete"]);                         // not every row of the manifest is accounted for
+    expect(why(L, { ...good, recovery: 1 })).toEqual(["recovery_in_progress"]);                          // one item in recovery blocks
+    expect(why(L, { ...good, evidenceLive: false })).toEqual(["evidence_not_live"]);
+    expect(why(L, { ...good, evidenceAt: "2027-02-05T00:00:00Z" })).toEqual(["evidence_stale"]);
+    expect(why(L, { ...good, evidenceAt: "garbage" })).toEqual(["evidence_date_invalid"]);
+    expect(why({ ...L, transitionVerifiedAt: "not-a-date" }, good)).toContain("date_invalid");
+    // a later transition, hold or recovery moves the start; an earlier one changes nothing
+    expect(retentionStart({ ...L, lastChangeAt: "2027-05-20T00:00:00Z" })!.toISOString()).toBe("2027-05-20T00:00:00.000Z");
+    expect(retentionStart({ ...L, lastChangeAt: "2027-02-02T00:00:00Z" })!.toISOString()).toBe("2027-02-10T09:00:00.000Z");
+    expect(why({ ...L, lastChangeAt: "2027-05-20T00:00:00Z" }, { ...good, evidenceAt: "2027-05-21T00:00:00Z" })).toEqual(["thirty_days_not_complete"]);
+    expect(why({ ...L, lastChangeAt: "2027-05-20T00:00:00Z" }, good)).toContain("evidence_stale");       // evidence from before the change does not count
+  });
   it("findings are read from the verify evidence; recovery differs for a copied item, a switched reference and a Microsoft-only upload, and none deletes an original", () => {
-    expect(findingsOf({ mismatch: 2, retry: 1, would_copy: 3, absent: 1 }, 4)).toEqual({ changed: 2, unresolved: 1, failed: 1, recovery: 0, holds: 4, copiedNotTransitioned: 3 });
+    const man = { hash: "H", rows: [{ hold: true }, { hold: true }, { hold: true }, { hold: true }, { hold: false }, { hold: false }, { hold: false }, { hold: false }, { hold: false }] };
+    const mk = (o: Record<string, unknown> = {}) => { const b = { totals: { mismatch: 2, retry: 1, would_copy: 3, absent: 1, verified: 2 }, target: "live", simulated: false, manifestHash: "H", generatedAt: "2027-03-01T00:00:00Z", ...o }; return { ...b, integrity: integrityOf(b) }; };
+    const ev = mk();
+    expect(findingsOf(ev, man, 0).findings).toEqual({ changed: 2, unresolved: 1, failed: 1, recovery: 0, holds: 4, copiedNotTransitioned: 3, verifiedRows: 9, manifestRows: 9, evidenceLive: true, evidenceAt: "2027-03-01T00:00:00Z" });
+    expect(findingsOf(ev, man, 1).findings!.recovery).toBe(1);                                              // the stated recovery count is carried, never forced to zero
+    expect(findingsOf(ev, man, null)).toMatchObject({ findings: null, refusal: expect.stringMatching(/recovery/) });
+    expect(findingsOf(mk({ totals: undefined }), man, 0).findings).toBeNull();
+    expect(findingsOf(mk({ manifestHash: "other" }), man, 0)).toMatchObject({ findings: null, refusal: expect.stringMatching(/does not belong/) });
+    expect(findingsOf(mk({ target: "simulated", simulated: true }), man, 0).findings!.evidenceLive).toBe(false);
+    expect(findingsOf({ ...ev, target: "simulated" }, man, 0)).toMatchObject({ findings: null, refusal: expect.stringMatching(/changed after it was written/) });      // a simulated file edited to look live
+    expect(findingsOf(mk({ target: "live", simulated: true }), man, 0).refusal).toMatch(/does not say clearly/);
     const base = { copied: false, registered: false, originalStillHeld: true, createdAfterCutover: false };
     expect(recoveryFor({ ...base, copied: true }).case).toBe("copied");
     expect(recoveryFor({ ...base, copied: true, registered: true }).case).toBe("switched");
@@ -281,15 +336,35 @@ describe("D10 command words", () => {
     expect(refs.rows).toHaveLength(0);
     expect(await runPhaseCli(["transition", ...w, "--evidence", join(dir, "ev2.json")], hooks)).toBe(0);
     expect(refs.rows).toHaveLength(2);
-    expect(await runPhaseCli(["verify", ...common, "--evidence", join(dir, "ev3.json")], hooks)).toBe(0);
-    const ledger = join(dir, "ledger.json");
-    const now = new Date("2027-03-01T00:00:00Z");
-    out.length = 0;
-    expect(await runPhaseCli(["retention", "--ledger", ledger, "--manifest", join(dir, "m.json"), "--evidence", join(dir, "ev3.json"), "--transition-verified-at", "2027-02-01T00:00:00Z"], { ...hooks, now: () => now })).toBe(1);
-    expect(out.join(" ")).toContain("write_cutover_not_accepted"); expect(out.join(" ")).toMatch(/Nothing was deleted/);
-    out.length = 0;
-    expect(await runPhaseCli(["retention", "--ledger", ledger, "--manifest", join(dir, "m.json"), "--evidence", join(dir, "ev3.json"), "--cutover-accepted-at", "2027-02-05T00:00:00Z"], { ...hooks, now: () => new Date("2027-03-08T00:00:00Z") })).toBe(0);
-    expect(JSON.parse(out[0]!)).toMatchObject({ eligibleForOwnerReview: true, action: "none", deletes: 0 });
+    expect(await runPhaseCli(["verify", ...common, "--manifest", join(dir, "m.json"), "--evidence", join(dir, "ev3.json")], hooks)).toBe(0);
+    const ledger = join(dir, "ledger.json"); const evFile = join(dir, "ev3.json"); const man = join(dir, "m.json");
+    const ret = async (extra: string[], at: string, ev = evFile) => { out.length = 0; const code = await runPhaseCli(["retention", "--ledger", ledger, "--manifest", man, "--evidence", ev, ...extra], { ...hooks, now: () => new Date(at) }); return { code, j: JSON.parse(out[0]!) as { eligibleForOwnerReview: boolean; reasons: string[] } }; };
+    expect((await ret(["--transition-verified-at", "2027-02-01T00:00:00Z", "--recovery-open", "0"], "2027-03-01T00:00:00Z")).j.reasons).toContain("write_cutover_not_accepted");
+    expect(out.join(" ")).toMatch(/Nothing was deleted/);
+    // the evidence of a SIMULATED run (this one) is never accepted as live, however long ago the dates were
+    const sim = await ret(["--cutover-accepted-at", "2027-02-05T00:00:00Z", "--recovery-open", "0"], "2027-03-08T00:00:00Z");
+    expect(sim.code).toBe(1); expect(sim.j.reasons).toContain("evidence_not_live");
+    // the same evidence edited by hand to say it was a real run no longer matches its own fingerprint
+    const live = JSON.parse(readFileSync(evFile, "utf8")); writeFileSync(join(dir, "edited.json"), JSON.stringify({ ...live, target: "live", simulated: false, generatedAt: "2027-03-07T00:00:00Z" }));
+    expect((await ret(["--recovery-open", "0"], "2027-03-08T00:00:00Z", join(dir, "edited.json"))).j.reasons).toContain("evidence_refused");
+    // real-run evidence is what the tool writes for a live target (built here by the same function; no real service is involved)
+    const { evidenceOf } = await import("./evidence");
+    const realBody = evidenceOf({ mode: "verify", totals: { verified: 2 }, byModule: {}, byCompany: {}, retirementBlocked: false, blockers: [], rows: [] } as never, { target: "live", inventoryRows: 2, simulated: false, manifestHash: m.hash, generatedAt: "2027-03-07T00:00:00Z" });
+    writeFileSync(join(dir, "real.json"), JSON.stringify(realBody));
+    expect((await ret([], "2027-03-08T00:00:00Z", join(dir, "real.json"))).j.reasons).toContain("evidence_refused");                                        // the open-recovery count must be stated
+    expect((await ret(["--recovery-open", "1"], "2027-03-08T00:00:00Z", join(dir, "real.json"))).j.reasons).toContain("recovery_in_progress");
+    const eligible = await ret(["--recovery-open", "0"], "2027-03-08T00:00:00Z", join(dir, "real.json"));      // 30 days after the later of the two dates, real-run evidence naming this manifest, every row accounted for
+    expect(eligible).toMatchObject({ code: 0, j: { eligibleForOwnerReview: true, reasons: [] } });
+    expect(await runPhaseCli(["retention", "--ledger", ledger, "--manifest", man, "--evidence", join(dir, "real.json"), "--cutover-accepted-at", "2027-01-01T00:00:00Z", "--recovery-open", "0"], { ...hooks, now: () => new Date("2027-03-08T00:00:00Z") })).toBe(2);   // a recorded date is never moved
+    expect(out.join(" ")).toMatch(/already recorded/);
+    const other = JSON.parse(readFileSync(man, "utf8")); writeFileSync(join(dir, "m2.json"), JSON.stringify({ ...other, hash: "f".repeat(64) }));
+    expect(await runPhaseCli(["retention", "--ledger", ledger, "--manifest", join(dir, "m2.json"), "--evidence", join(dir, "real.json")], { ...hooks, now: () => new Date("2027-03-08T00:00:00Z") })).toBe(2);        // a manifest whose fingerprint does not match itself
+    // a later change restarts the clock; with the real-run evidence dated before it, the review is refused until a newer run
+    expect((await ret(["--later-change-at", "2027-03-08T00:00:00Z", "--recovery-open", "0"], "2027-04-01T00:00:00Z", join(dir, "real.json"))).j.reasons).toEqual(expect.arrayContaining(["evidence_stale", "thirty_days_not_complete"]));
+    const fresh = evidenceOf({ mode: "verify", totals: { verified: 2 }, byModule: {}, byCompany: {}, retirementBlocked: false, blockers: [], rows: [] } as never, { target: "live", inventoryRows: 2, simulated: false, manifestHash: m.hash, generatedAt: "2027-03-30T00:00:00Z" });
+    writeFileSync(join(dir, "fresh.json"), JSON.stringify(fresh));
+    const done = await ret(["--recovery-open", "0"], "2027-04-01T00:00:00Z", join(dir, "fresh.json"));
+    expect(done.j.reasons).toEqual(["thirty_days_not_complete"]);      // 30 days from the later change, not from the first dates
     expect(sha256Hex(new TextEncoder().encode("x")).length).toBe(64);
     expect(await files()).toBe(2);                                                                             // the report removed nothing
   });

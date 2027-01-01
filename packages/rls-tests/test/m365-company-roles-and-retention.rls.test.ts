@@ -67,23 +67,54 @@ describe("Microsoft 365 files: company assignments and the retention ledger", ()
   const M = "0123456789abcdef0123";
   it("row 134: no dates, no eligibility; both dates are needed and the clock starts at the later one", async () => {
     expect((await report(M)).reasons).toEqual(["reference_transition_not_verified", "write_cutover_not_accepted"]);
+    const dates = (r: Row) => (r.reasons as string[]).filter((x) => x !== "findings_incomplete");
     const t = new Date(Date.now() - 40 * 86400_000).toISOString(), c = new Date(Date.now() - 10 * 86400_000).toISOString();
     await record(M, "transition_verified", t);
-    expect((await report(M)).reasons).toEqual(["write_cutover_not_accepted"]);
+    expect(dates(await report(M))).toEqual(["write_cutover_not_accepted"]);
     const r = await record(M, "cutover_accepted", c);
-    expect(r.reasons).toEqual(["thirty_days_not_complete"]);                 // 40 days since transition but only 10 since cutover: the later date rules
+    expect(dates(r)).toEqual(["thirty_days_not_complete"]);                 // 40 days since transition but only 10 since cutover: the later date rules
     expect(new Date(r.retention_start).toISOString().slice(0, 10)).toBe(c.slice(0, 10));
     expect(r.eligible_for_owner_review).toBe(false);
   });
-  it("row 134: thirty full days with no findings is eligible for an OWNER REVIEW only; any finding blocks; the report changes and deletes nothing", async () => {
+  const GOOD = (o: Row = {}) => ({ changed: 0, unresolved: 0, failed: 0, recovery: 0, holds: 0, copiedNotTransitioned: 0, verifiedRows: 12, manifestRows: 12, evidenceLive: true, evidenceAt: new Date().toISOString(), ...o });
+  it("row 134: thirty full days with complete, live, current findings and none open is eligible for an OWNER REVIEW only; recording a fact never reports eligibility; the report changes and deletes nothing", async () => {
     const M2 = "fedcba9876543210fedc";
     await record(M2, "transition_verified", new Date(Date.now() - 31 * 86400_000).toISOString());
     const r = await record(M2, "cutover_accepted", new Date(Date.now() - 30.5 * 86400_000).toISOString());
-    expect(r).toMatchObject({ eligible_for_owner_review: true, action: "none", deletes: 0 });
-    for (const k of ["changed", "unresolved", "failed", "recovery", "holds", "copiedNotTransitioned"]) expect((await report(M2, { [k]: 1 })).eligible_for_owner_review, k).toBe(false);
+    expect(r).toMatchObject({ eligible_for_owner_review: false, reasons: ["findings_incomplete"] });      // the dates alone are never enough
+    expect(await report(M2, GOOD())).toMatchObject({ eligible_for_owner_review: true, action: "none", deletes: 0 });
+    for (const k of ["changed", "unresolved", "failed", "recovery", "holds", "copiedNotTransitioned"]) expect((await report(M2, GOOD({ [k]: 1 }))).eligible_for_owner_review, k).toBe(false);
     const before = await admin<{ n: number }>(`select count(*)::int n from file_legacy_retention`);
-    await report(M2);
+    await report(M2, GOOD());
     expect((await admin<{ n: number }>(`select count(*)::int n from file_legacy_retention`))[0]!.n).toBe(before[0]!.n);
+  });
+  it("row 134: missing totals, rows not all accounted for, simulated evidence, stale or malformed evidence and a recovery count of 1 each refuse review", async () => {
+    const M2 = "fedcba9876543210fedc";
+    const reasons = async (f: Row) => (await report(M2, f)).reasons as string[];
+    const drop = (k: string) => { const g = GOOD() as Row; delete g[k]; return g; };
+    for (const k of ["changed", "recovery", "verifiedRows", "manifestRows", "holds"]) expect(await reasons(drop(k)), k).toEqual(["findings_incomplete"]);      // a missing count is never zero
+    expect(await reasons(GOOD({ changed: "x" }))).toEqual(["findings_incomplete"]);
+    expect(await reasons(GOOD({ verifiedRows: 11 }))).toEqual(["totals_incomplete"]);
+    expect(await reasons(GOOD({ recovery: 1 }))).toEqual(["recovery_in_progress"]);
+    expect(await reasons(GOOD({ evidenceLive: false }))).toEqual(["evidence_not_live"]);
+    expect(await reasons(GOOD({ evidenceLive: undefined }))).toEqual(["evidence_not_live"]);
+    expect(await reasons(GOOD({ evidenceAt: new Date(Date.now() - 45 * 86400_000).toISOString() }))).toEqual(["evidence_stale"]);      // older than the start of the clock
+    expect(await reasons(GOOD({ evidenceAt: "not a date" }))).toEqual(["evidence_date_invalid"]);
+    expect(await reasons(GOOD({ evidenceAt: new Date(Date.now() + 3 * 86400_000).toISOString() }))).toEqual(["evidence_date_invalid"]);
+  });
+  it("row 134: a later transition, hold or recovery restarts the 30 days from that moment and can only move forward", async () => {
+    const M3 = "1234567890abcdef1234";
+    await record(M3, "transition_verified", new Date(Date.now() - 60 * 86400_000).toISOString());
+    await record(M3, "cutover_accepted", new Date(Date.now() - 50 * 86400_000).toISOString());
+    expect(await report(M3, GOOD())).toMatchObject({ eligible_for_owner_review: true });
+    const later = new Date(Date.now() - 5 * 86400_000).toISOString();
+    const r = await record(M3, "later_change", later);
+    expect(new Date(r.retention_start).toISOString().slice(0, 10)).toBe(later.slice(0, 10));
+    expect(await report(M3, GOOD())).toMatchObject({ eligible_for_owner_review: false, reasons: expect.arrayContaining(["thirty_days_not_complete"]) });
+    await record(M3, "later_change", new Date(Date.now() - 20 * 86400_000).toISOString());                           // an older change never moves the start back
+    expect(new Date((await report(M3, GOOD())).retention_start).toISOString().slice(0, 10)).toBe(later.slice(0, 10));
+    await expect(admin(`update file_legacy_retention set last_change_at = now() - interval '90 days' where manifest_hash = '${M3}'`)).rejects.toThrow(/only move forward/);
+    expect((await report(M3, GOOD({ evidenceAt: new Date(Date.now() - 6 * 86400_000).toISOString() }))).reasons).toContain("evidence_stale");      // evidence from before the change does not count
   });
   it("row 134: a recorded date cannot be moved or shortened, a record cannot be deleted, and signed-in people reach nothing", async () => {
     await expect(admin(`update file_legacy_retention set cutover_accepted_at = now() - interval '90 days' where manifest_hash = '${M}'`)).rejects.toThrow(/already recorded/);

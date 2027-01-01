@@ -10,6 +10,7 @@ import { closeSync, openSync, unlinkSync } from "node:fs";
 import { buildManifest, driftOf, type Approval, type Drift, type Manifest } from "./manifest";
 import { migrate, type MigrationDeps, type MigrationRow, type Report } from "./migrate";
 import type { Findings } from "./retention";
+import { integrityOf } from "./evidence";
 
 export type PhaseOutcome = { refused: Drift[] | ["locked"]; report?: undefined } | { refused?: undefined; report: Report };
 
@@ -38,15 +39,30 @@ export async function runGuarded(deps: MigrationDeps, rows: MigrationRow[], o: {
 /** Read-only verification of every recorded reference. */
 export const runVerify = (deps: MigrationDeps, rows: MigrationRow[], listing: string[] | undefined) => migrate({ ...deps, checkpoints: { get: () => undefined, set: () => undefined } }, rows, { apply: false, listing });
 
-/** What the day-30 report is told, from the LATEST verify evidence: a count per kind of problem (totals by outcome) and the number of held rows in the reviewed manifest. */
-export function findingsOf(totals: Record<string, number>, holds: number): Findings {
+/**
+ * What the day-30 report is told, from the LATEST verify evidence. Every count must be present; `recovery` is the number of items the owner has open in recovery (supplied, never assumed to be zero);
+ * the evidence must name THIS manifest, and only a run against the real target counts as live. Anything else comes back as a reason the review cannot be held.
+ */
+export function findingsOf(evidence: { totals?: unknown; target?: unknown; simulated?: unknown; manifestHash?: unknown; generatedAt?: unknown; integrity?: unknown }, manifest: { hash: string; rows: { hold: boolean }[] }, recovery: number | null): { findings: Findings | null; refusal: string | null } {
+  const { integrity, ...ev } = evidence;
+  if (typeof integrity !== "string" || integrity !== integrityOf(ev)) return { findings: null, refusal: "The evidence was changed after it was written, or is not evidence from this tool." };
+  if ((ev.target === "live") === (ev.simulated === true)) return { findings: null, refusal: "The evidence does not say clearly whether it is a real run." };
+  const t = ev.totals;
+  if (!t || typeof t !== "object" || Array.isArray(t) || !Object.values(t).every((v) => typeof v === "number" && Number.isInteger(v) && v >= 0) || Object.keys(t).length === 0) return { findings: null, refusal: "The evidence has no complete totals." };
+  if (ev.manifestHash !== manifest.hash) return { findings: null, refusal: "The evidence does not belong to this manifest." };
+  if (recovery === null || !Number.isInteger(recovery) || recovery < 0) return { findings: null, refusal: "The number of items open in recovery must be stated." };
+  const totals = t as Record<string, number>;
   const n = (...o: string[]) => o.reduce((a, k) => a + (totals[k] ?? 0), 0);
-  return {
+  return { refusal: null, findings: {
     changed: n("mismatch", "newer_reference_exists", "mapping_conflict", "record_mismatch"),
     unresolved: n("library_unready", "access_unproven", "destination_wrong", "absent", "inventory_unreconciled", "record_unproven", "invalid_row", "ownership_conflict", "ambiguous_mapping"),
     failed: n("retry"),
-    recovery: 0,
-    holds,
+    recovery,
+    holds: manifest.rows.filter((r) => r.hold).length,
     copiedNotTransitioned: n("would_copy", "copied_verified"),
-  };
+    verifiedRows: Object.values(totals).reduce((a, v) => a + v, 0),
+    manifestRows: manifest.rows.length,
+    evidenceLive: ev.target === "live" && ev.simulated === false,
+    evidenceAt: typeof ev.generatedAt === "string" ? ev.generatedAt : null,
+  } };
 }

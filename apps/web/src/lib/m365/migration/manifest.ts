@@ -11,7 +11,8 @@ export type RowClass =
   | "ready" | "already_migrated" | "removed" | "orphaned" | "in_progress" | "shared_path" | "quarantined" | "temporary" | "missing" | "conflicting" | "invalid" | "record_unproven";
 /** Only these are ever copied. Every other class is HELD for a named owner and blocks retirement. */
 export const COPYABLE: RowClass[] = ["ready", "already_migrated"];
-export type ManifestRow = { id: string; module: string; company: string; family: string; class: RowClass; sha256: string | null; size: number | null; hold: boolean };
+/** Each approved row is bound to: its company, family, parent record (hashed), slot, purpose, audience (access group), the destination library it would be written to (hashed) and the exact revision (sha256 and size). If ANY of them differs in a fresh pass, nothing is written. */
+export type ManifestRow = { id: string; module: string; company: string; family: string; record: string; slot: string; purpose: string; audience: string; destination: string | null; class: RowClass; sha256: string | null; size: number | null; hold: boolean };
 export type LibraryIdentity = { company: string; group: AccessGroup; tenantHash: string; siteHash: string; driveHash: string; rootHash: string };
 export type Manifest = { version: 1; rows: ManifestRow[]; libraries: LibraryIdentity[]; counts: Record<string, number>; listingProblems: string[]; hash: string };
 
@@ -45,11 +46,8 @@ export async function classifyRow(deps: MigrationDeps, rows: MigrationRow[], r: 
 
 export async function buildManifest(deps: MigrationDeps, rows: MigrationRow[], listing: string[] | undefined): Promise<Manifest> {
   const ctx = { klass: classify(rows), amb: ambiguousMappings(rows) };
-  const out: ManifestRow[] = [];
-  for (const r of rows) {
-    const c = await classifyRow(deps, rows, r, ctx);
-    out.push({ id: rowId(r.key), module: r.module, company: r.companyId.toLowerCase(), family: r.family, class: c.class, sha256: c.sha256, size: c.size, hold: !COPYABLE.includes(c.class) });
-  }
+  const classes: { r: MigrationRow; c: Awaited<ReturnType<typeof classifyRow>> }[] = [];
+  for (const r of rows) classes.push({ r, c: await classifyRow(deps, rows, r, ctx) });
   // the identity of every approved library the run would write to: read through the SAME resolution as the app; only hashes are kept
   const libraries: LibraryIdentity[] = [];
   const seen = new Set<string>();
@@ -59,6 +57,11 @@ export async function buildManifest(deps: MigrationDeps, rows: MigrationRow[], l
     const l = await deps.library(group, r.companyId);
     if (l.ok) libraries.push({ company: r.companyId.toLowerCase(), group, tenantHash: short(l.lib.tenantRef), siteHash: short(l.lib.siteRef), driveHash: short(l.lib.driveId), rootHash: short(l.lib.rootItemId) });
   }
+  const destOf = (company: string, group: string) => { const l = libraries.find((x) => x.company === company && x.group === group); return l ? short(`${company}|${group}|${l.tenantHash}|${l.siteHash}|${l.driveHash}|${l.rootHash}`) : null; };
+  const out: ManifestRow[] = classes.map(({ r, c }) => {
+    const company = r.companyId.toLowerCase(); const audience = GROUP_OF[r.family] ?? "";
+    return { id: rowId(r.key), module: r.module, company, family: r.family, record: short(r.recordId.toLowerCase()), slot: r.slot ?? "", purpose: r.purpose, audience, destination: destOf(company, audience), class: c.class, sha256: c.sha256, size: c.size, hold: !COPYABLE.includes(c.class) };
+  });
   const counts: Record<string, number> = {};
   for (const m of out) counts[m.class] = (counts[m.class] ?? 0) + 1;
   const listingProblems = reconcileInventory(rows, listing);
@@ -77,7 +80,7 @@ export function parseApproval(text: string): Approval {
   return d as Approval;
 }
 
-export type Drift = "approval_wrong_manifest" | "approval_expired" | "approval_not_for_phase" | "source_changed" | "class_changed" | "library_changed" | "target_unresolved" | "listing_unreconciled" | "row_set_changed";
+export type Drift = "binding_changed" | "approval_wrong_manifest" | "approval_expired" | "approval_not_for_phase" | "source_changed" | "class_changed" | "library_changed" | "target_unresolved" | "listing_unreconciled" | "row_set_changed";
 /** Compare a FRESH manifest with the reviewed one and the approval. Any entry means: stop, write nothing. */
 export function driftOf(reviewed: Manifest, fresh: Manifest, approval: Approval, phase: "transfer" | "transition", now: Date): Drift[] {
   const out = new Set<Drift>();
@@ -93,6 +96,8 @@ export function driftOf(reviewed: Manifest, fresh: Manifest, approval: Approval,
     const progressed = phase === "transition" && b.class === "ready" && r.class === "already_migrated";
     if (b.sha256 !== r.sha256 || b.size !== r.size) { if (!progressed || b.sha256 !== r.sha256) out.add("source_changed"); }
     if (b.class !== r.class && !progressed) out.add("class_changed");
+    // the approval is for THIS row of THIS company, record, slot, purpose, audience and destination: swapping two rows' mappings, or moving a row to another company or library, is never progress
+    if (b.company !== r.company || b.family !== r.family || b.module !== r.module || b.record !== r.record || b.slot !== r.slot || b.purpose !== r.purpose || b.audience !== r.audience || b.destination !== r.destination) out.add("binding_changed");
   }
   const lib = (m: Manifest) => new Map(m.libraries.map((l) => [`${l.company}|${l.group}`, JSON.stringify(l)]));
   const a = lib(reviewed), b = lib(fresh);
