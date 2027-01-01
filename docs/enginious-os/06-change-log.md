@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-01 (Attendance reasons stay with the right employee) | draft pull request | no migration
+* The manual daily register could send one person's reason for another whose reason was left empty. Each entry now has its own reason box, sharing happens only by an explicit button over the named empty entries, and a save is refused whole while any sent row lacks its own reason (`modules/signature-design.md` section 15.3).
+* **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.
+
 ### 2026-12-31 (Signature six-item closure) | draft pull request | no migration
 * Unsaved manual register rows and an unsent early return are kept, in memory only, through filter changes. A lost work mode switch is answered only from the shift it was sent from. Two People & HR walkthrough steps follow the approvals the app requires; client search proven in a local browser (`modules/signature-design.md` section 15.3).
 * Found, not fixed: a title-and-pay change can be approved from the screen only by a person holding both HR Admin and Finance.

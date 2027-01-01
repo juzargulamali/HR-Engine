@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { countDrafts, isSaving, readDraft, setSaving, useDraftStore, writeDraft } from "@/lib/forms/memory-drafts";
 import { bulkRecordAttendance } from "@/lib/actions/attendance";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -32,7 +32,7 @@ interface Row {
 }
 
 type Entry = { status: string; workMode: string; hoursWorked: string };
-/** One person's unsaved row: what was typed, what was stored when typing began, and the reason typed while this row was on screen. */
+/** One person's unsaved row: what was typed, what was stored when typing began, and the reason typed for this person. */
 type RowDraft = Entry & { base: Entry; reason: string };
 
 const stored = (r: Row): Entry => ({ status: r.status, workMode: r.workMode ?? "", hoursWorked: r.hoursWorked ?? "" });
@@ -61,25 +61,35 @@ export function BulkAttendanceForm({ userId, companyId, workDate, rows, isRecove
   const corrections = toSend.filter((r) => r.existingEntry && differs(r));
   const firstNeedingReason = toSend.filter((r) => !r.existingEntry && firstNeedsReason(r, entryOf(r)));
   const needingReason = [...corrections, ...firstNeedingReason];
-  // One box for the rows on screen. It shows a reason only when they agree, and only reasons typed for rows on screen, never one typed for a hidden person.
-  const typed = [...new Set(needingReason.map((r) => draftOf(r)!.reason).filter(Boolean))];
-  const reason = typed.length === 1 ? typed[0]! : "";
-  const reasonFor = (r: Row) => draftOf(r)!.reason || reason;
+  // A reason belongs to one person's entry. It is never read from, or copied to, another row on its own: filtering, row order, editing another
+  // row and identical wording share nothing. The only sharing is the button below, which names the entries it fills.
+  const reasonOf = (r: Row) => draftOf(r)?.reason ?? "";
+  const reasonOk = (r: Row) => { const n = reasonOf(r).trim().length; return n >= 3 && n <= 500; };
+  const blank = needingReason.filter((r) => !reasonOf(r).trim());
+  const sharedKey = `attendance-shared|${userId}|${companyId}|${workDate}`;
+  const shared = readDraft<string>(sharedKey) ?? "";
+  const reasonInputs = useRef(new Map<string, HTMLInputElement>());
+  const [asked, setAsked] = useState<string | null>(null);
+  const reasonLabel = (r: Row) => (r.existingEntry ? `Reason for changing the existing entry of ${r.name}` : `Reason for the entry of ${r.name}`);
   const shown = new Set(rows.map((r) => r.employeeId));
   const hidden = countDrafts(`${scope}|`, (k) => !shown.has(k.slice(scope.length + 1)));
 
   function updateRow(r: Row, patch: Partial<Entry>) {
     const prev = draftOf(r);
     const next: RowDraft = { ...(prev ?? { ...stored(r), base: stored(r), reason: "" }), ...patch };
-    // The reason on screen covers a row only at the moment that row comes to need one, while the person can see it said for it.
-    const needs = (e: Entry) => (r.existingEntry && !same(e, stored(r))) || (!r.existingEntry && firstNeedsReason(r, e));
-    if (!next.reason && needs(next)) next.reason = reason;
     // A row put back as it was stored is no longer a draft (a clock conflict stays one: saving it clears the conflict).
     writeDraft(key(r.employeeId), same(next, stored(r)) && !r.presenceConflict ? undefined : next);
   }
 
-  function writeReason(text: string) {
-    for (const r of needingReason) writeDraft(key(r.employeeId), { ...draftOf(r)!, reason: text });
+  function writeReason(r: Row, text: string) {
+    writeDraft(key(r.employeeId), { ...draftOf(r)!, reason: text });
+  }
+
+  /** Fills only the entries on screen that have no reason yet, once. A reason already typed is never replaced and a later entry gets nothing. */
+  function applyShared() {
+    if (shared.trim().length < 3) return;
+    for (const r of blank) writeReason(r, shared);
+    writeDraft(sharedKey, undefined);
   }
 
   function handleSave() {
@@ -87,8 +97,14 @@ export function BulkAttendanceForm({ userId, companyId, workDate, rows, isRecove
       setResult({ error: "Nothing to save — no rows were changed.", creditedCount: 0 });
       return;
     }
-    if (needingReason.some((r) => reasonFor(r).trim().length < 3)) {
-      setResult({ error: corrections.length > 0 ? "Give the reason for changing an existing entry. Nothing was saved." : "Give the reason for recording an absence, leave or part of a day. Nothing was saved.", creditedCount: 0 });
+    const unready = needingReason.filter((r) => !reasonOk(r));
+    if (unready.length > 0) {
+      const first = rows.find((r) => unready.includes(r))!;
+      const what = first.existingEntry ? `changing the existing entry of ${first.name}` : `recording an absence, leave or part of a day for ${first.name}`;
+      const more = unready.length > 1 ? ` ${unready.length - 1} more ${unready.length === 2 ? "entry needs" : "entries need"} a reason too.` : "";
+      setAsked(first.employeeId);
+      setResult({ error: `Give the reason for ${what}, 3 to 500 characters. Nothing was saved.${more}`, creditedCount: 0 });
+      reasonInputs.current.get(first.employeeId)?.focus();
       return;
     }
 
@@ -102,11 +118,12 @@ export function BulkAttendanceForm({ userId, companyId, workDate, rows, isRecove
           status: edit.status,
           workMode: edit.workMode === "" ? undefined : edit.workMode,
           hoursWorked: edit.hoursWorked === "" ? undefined : Number(edit.hoursWorked),
-          reason: needingReason.includes(r) ? reasonFor(r).trim() : undefined,
+          reason: needingReason.includes(r) ? reasonOf(r).trim() : undefined,
         },
       };
     });
     setResult(null);
+    setAsked(null);
     setSaving(scope, true);
     startTransition(async () => {
       // isRecoveryDay is only ever used here to explain the badge in the
@@ -118,7 +135,10 @@ export function BulkAttendanceForm({ userId, companyId, workDate, rows, isRecove
         const outcome = await bulkRecordAttendance({ workDate, rows: sent.map((s) => s.row) });
         setResult(outcome);
         // Only what was sent is cleared, and only if it was not typed over while the save was on its way. Hidden drafts stay.
-        if (!outcome.error) for (const s of sent) if (readDraft(s.key) === s.draft) writeDraft(s.key, undefined);
+        if (!outcome.error) {
+          for (const s of sent) if (readDraft(s.key) === s.draft) writeDraft(s.key, undefined);
+          writeDraft(sharedKey, undefined);
+        }
       } finally {
         setSaving(scope, false);
       }
@@ -217,15 +237,36 @@ export function BulkAttendanceForm({ userId, companyId, workDate, rows, isRecove
       ) : null}
 
       {needingReason.length > 0 ? (
-        <div className="max-w-md space-y-1.5" data-testid="register-reason">
-          <Label htmlFor="register-reason">
-            {firstNeedingReason.length === 0
-              ? `Reason for changing ${corrections.length === 1 ? `the existing entry of ${corrections[0]!.name}` : `${corrections.length} existing entries`}`
-              : `Reason for ${needingReason.length === 1 ? `the entry of ${needingReason[0]!.name}` : `${needingReason.length} entries`}`}
-          </Label>
-          <Input id="register-reason" value={reason} onChange={(e) => writeReason(e.target.value)} maxLength={500} required />
-          {typed.length > 1 ? <p className="text-sm text-muted-foreground">These entries have different reasons typed. Each keeps its own unless you type a new one here.</p> : null}
-          <p className="text-sm text-muted-foreground">Kept with the old and new values, your name and the time. The employee can read it.</p>
+        <div className="max-w-md space-y-3" data-testid="register-reason">
+          {rows.filter((r) => needingReason.includes(r)).map((r) => {
+            const id = `register-reason-${r.employeeId}`;
+            const wrong = asked === r.employeeId && !reasonOk(r);
+            return (
+              <div key={r.employeeId} className="space-y-1.5">
+                <Label htmlFor={id}>{reasonLabel(r)}</Label>
+                <Input
+                  id={id}
+                  ref={(el) => { if (el) reasonInputs.current.set(r.employeeId, el); else reasonInputs.current.delete(r.employeeId); }}
+                  value={reasonOf(r)}
+                  onChange={(e) => writeReason(r, e.target.value)}
+                  maxLength={500}
+                  required
+                  aria-invalid={wrong || undefined}
+                  aria-describedby={wrong ? `${id}-need` : undefined}
+                />
+                {wrong ? <p id={`${id}-need`} className="text-sm text-destructive">Give {r.name}&apos;s reason, at least 3 characters.</p> : null}
+              </div>
+            );
+          })}
+          {blank.length > 1 ? (
+            <div className="space-y-1.5 rounded-md border border-border p-3" data-testid="register-shared-reason">
+              <Label htmlFor="register-shared">One reason for several entries (optional)</Label>
+              <Input id="register-shared" value={shared} onChange={(e) => writeDraft(sharedKey, e.target.value || undefined)} maxLength={500} aria-describedby="register-shared-scope" />
+              <p id="register-shared-scope" className="text-sm text-muted-foreground">Fills only the entries with no reason yet: {blank.map((r) => r.name).join(", ")}.</p>
+              <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={applyShared} disabled={shared.trim().length < 3}>Use for these {blank.length} entries</Button>
+            </div>
+          ) : null}
+          <p className="text-sm text-muted-foreground">Kept with the old and new values, your name and the time. Each employee can read the reason on their own entry.</p>
         </div>
       ) : null}
 

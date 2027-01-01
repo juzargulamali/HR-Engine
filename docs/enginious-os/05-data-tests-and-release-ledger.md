@@ -371,6 +371,7 @@ Module roles of these personas in the Sales, Projects and Budget seeds are as de
 * Merged: no (draft pull request 154). Required CI on the new head: recorded on the pull request, not here. Hosted database: no SQL, nothing to apply. Production: not deployed from this branch.
 * Local evidence: focused unit tests (register, early return, clock), signed-in browser checks of the register, early return, clock boundary and client search at 1440 and 390 px, and partial runs of the two People & HR walkthroughs (`modules/signature-design.md` section 15.3).
 * **Open owner decision:** a change that moves both title and pay is offered for approval only to HR Admin but accepted only from Finance when founder authority is on; fixing it needs a new migration. Current behaviour is kept.
+* Follow-up correction (2027-01-01): the register's reasons are per person; focused unit tests and a signed-in local journey at 1440 and 390 px.
 * Not checked: Firefox, WebKit, Safari, physical phones, a screen reader, hosted speed and acceptance.
 
 ## D. Current-state snapshot (at `551f615`)

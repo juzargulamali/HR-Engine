@@ -138,3 +138,110 @@ describe("unsaved edits through a filter change", () => {
     expect(screen.getByTestId("register-changed-e1").textContent).toMatch(/changed since/);
   });
 });
+
+type Sent = { rows: { employeeId: string; hoursWorked?: number; reason?: string }[] };
+const pairs = (call = 0) => (save.mock.calls[call]![0] as Sent).rows.map((r) => [r.employeeId, r.reason]);
+const A = row("a", "Fictional A", true);
+const B = row("b", "Fictional B", true);
+const REASON_A = "Reason for changing the existing entry of Fictional A";
+const REASON_B = "Reason for changing the existing entry of Fictional B";
+const REASON_C = "Reason for changing the existing entry of Fictional C";
+/** What a name search does: the register is drawn again holding only the rows that match. */
+const search = (rows: (typeof A)[]) => { cleanup(); form(rows); };
+const press = () => fireEvent.click(screen.getByText("Save all"));
+const saved = () => waitFor(() => expect(screen.getByText(/^Saved\./)).toBeTruthy());
+
+describe("each person's reason stays with that person", () => {
+  it("never sends one person's reason for another whose reason was left blank", () => {
+    form([A]);
+    set("Hours for Fictional A", "7");
+    set(REASON_A, "A had an appointment");
+    search([B]);
+    set("Hours for Fictional B", "6");
+    search([A, B]);
+    press();
+    expect(save.mock.calls).toEqual([]);
+  });
+
+  it("keeps them apart in the other order too: B typed, A left blank", () => {
+    form([B]);
+    set("Hours for Fictional B", "6");
+    set(REASON_B, "B left for the bank");
+    search([A]);
+    set("Hours for Fictional A", "7");
+    search([B, A]);
+    press();
+    expect(save).not.toHaveBeenCalled();
+    expect([value(REASON_A), value(REASON_B)]).toEqual(["", "B left for the bank"]);
+  });
+
+  it("names the person, focuses their field, keeps everything, and sends each own reason once it is given", async () => {
+    form([A, B]);
+    set("Hours for Fictional A", "7");
+    set(REASON_A, "A had an appointment");
+    set("Hours for Fictional B", "6");
+    expect(value(REASON_B)).toBe(""); // a row added after A's reason was typed gets nothing
+    press();
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.getByText(/Give the reason for changing the existing entry of Fictional B.*Nothing was saved/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText(REASON_B));
+    expect([value("Hours for Fictional A"), value("Hours for Fictional B"), value(REASON_A)]).toEqual(["7", "6", "A had an appointment"]);
+    set(REASON_B, "B left for the bank");
+    press();
+    await saved();
+    expect(pairs()).toEqual([["a", "A had an appointment"], ["b", "B left for the bank"]]);
+  });
+
+  it("refuses the whole save for a whitespace or two-character reason", () => {
+    form([A, B]);
+    set("Hours for Fictional A", "7");
+    set(REASON_A, "A had an appointment");
+    set("Hours for Fictional B", "6");
+    for (const short of ["      ", "  no  "]) {
+      set(REASON_B, short);
+      press();
+      expect(save).not.toHaveBeenCalled();
+      expect(value(REASON_B)).toBe(short);
+      expect(screen.getByLabelText(REASON_B).getAttribute("aria-invalid")).toBe("true");
+    }
+  });
+
+  it("shares a reason only by the button, only with the blank entries it names, and each can then be changed alone", async () => {
+    const C = row("c", "Fictional C", true), D = row("d", "Fictional D", true);
+    form([A, B, C, D].slice(0, 3));
+    for (const n of ["A", "B", "C"]) set(`Hours for Fictional ${n}`, "7");
+    set(REASON_C, "C had training");
+    const box = screen.getByTestId("register-shared-reason");
+    expect(box.textContent).toMatch(/no reason yet: Fictional A, Fictional B\./);
+    set("One reason for several entries (optional)", "Office closed early");
+    expect([value(REASON_A), value(REASON_B)]).toEqual(["", ""]); // typing alone fills nothing
+    fireEvent.click(screen.getByText("Use for these 2 entries"));
+    expect([value(REASON_A), value(REASON_B), value(REASON_C)]).toEqual(["Office closed early", "Office closed early", "C had training"]);
+    set(REASON_B, "B left for the bank");
+    expect(value(REASON_A)).toBe("Office closed early");
+    search([A, B, C, D]);
+    set("Hours for Fictional D", "7");
+    expect(value("Reason for changing the existing entry of Fictional D")).toBe("");
+    set("Reason for changing the existing entry of Fictional D", "D was away");
+    press();
+    await saved();
+    expect(pairs()).toEqual([["a", "Office closed early"], ["b", "B left for the bank"], ["c", "C had training"], ["d", "D was away"]]);
+  });
+
+  it("does not fill, change or send a hidden entry, and keeps both after a refused save", async () => {
+    form([A]);
+    set("Hours for Fictional A", "7");
+    search([B, row("c", "Fictional C", true)]);
+    for (const n of ["B", "C"]) set(`Hours for Fictional ${n}`, "6");
+    set("One reason for several entries (optional)", "Office closed early");
+    fireEvent.click(screen.getByText("Use for these 2 entries"));
+    save.mockResolvedValueOnce({ error: "Could not save attendance. Nothing was changed. Please try again." } as never);
+    press();
+    await waitFor(() => expect(screen.getByText(/Could not save attendance/)).toBeTruthy());
+    expect(pairs()).toEqual([["b", "Office closed early"], ["c", "Office closed early"]]);
+    press();
+    await saved();
+    search([A]);
+    expect([value("Hours for Fictional A"), value(REASON_A)]).toEqual(["7", ""]);
+  });
+});
