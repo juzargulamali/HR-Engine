@@ -292,6 +292,62 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
     await admin(`update proj_plan_items set start_date = '${day(0)}', end_date = '${day(2)}', starts_at = null, ends_at = null, tz = null where id = '${ACT}'`);
   });
 
+  it("D5: a site file can be read only during the assignment: not before its start, at the start, until the earliest end; a stale tab is refused; rescheduling, a local date and an overnight start follow the schedule", async () => {
+    const a = await cloud("timed.pdf");
+    const opens = (f: string) => call(U.tech, `proj_site_file_open('${f}')`).then(() => true, () => false);
+    const listed = async () => (await call<Row[]>(U.tech, "proj_my_site_files()")).map((r) => r.file_id);
+    const sleep = () => admin(`select pg_sleep(2.7)`);
+    // a timed assignment that starts later: the manager prepares the selection in advance, the technician sees nothing and cannot open it until the start
+    await admin(`update proj_plan_items set start_date = null, end_date = null, starts_at = now() + interval '3 hours', ends_at = now() + interval '9 hours', tz = 'Asia/Dubai' where id = '${ACT}'`);
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`)).toMatchObject({ added: 1 });
+    expect(await listed()).toEqual([]); expect(await opens(a)).toBe(false);
+    // the exact start: two and a half seconds ahead is refused now and allowed once it has passed, by the list and by Open alike (a tab opened earlier gets the same answer)
+    await admin(`update proj_plan_items set starts_at = now() + interval '2500 milliseconds', ends_at = now() + interval '6 hours' where id = '${ACT}'`);
+    expect(await opens(a)).toBe(false); expect(await listed()).toEqual([]);
+    await sleep();
+    expect(await opens(a)).toBe(true); expect(await listed()).toEqual([a]);
+    // a rescheduled start moves the boundary either way, at once
+    await admin(`update proj_plan_items set starts_at = now() + interval '1 hour' where id = '${ACT}'`);
+    expect(await opens(a)).toBe(false); expect(await listed()).toEqual([]);
+    await admin(`update proj_plan_items set starts_at = now() - interval '5 minutes' where id = '${ACT}'`);
+    expect(await opens(a)).toBe(true);
+    // the end is still the earliest applicable boundary
+    await admin(`update proj_plan_items set ends_at = now() - interval '1 second' where id = '${ACT}'`);
+    expect(await opens(a)).toBe(false);
+    // an overnight shift that has not started yet is closed, and opens at its start (which is before midnight), not at the date
+    await admin(`update proj_plan_items set starts_at = now() + interval '2 hours', ends_at = now() + interval '12 hours' where id = '${ACT}'`);
+    expect(await opens(a)).toBe(false);
+    await admin(`update proj_plan_items set starts_at = now() - interval '1 minute' where id = '${ACT}'`);
+    expect(await opens(a)).toBe(true);
+    // a local date-only assignment starts at local midnight in the SITE's time zone, not at the UTC date
+    await admin(`update proj_project_details set site_timezone = 'Pacific/Pago_Pago' where project_id = '${P}'`);
+    await admin(`update proj_plan_items set starts_at = null, ends_at = null, tz = null, start_date = (now() at time zone 'Pacific/Pago_Pago')::date + 1, end_date = (now() at time zone 'Pacific/Pago_Pago')::date + 2 where id = '${ACT}'`);
+    expect(await opens(a)).toBe(false); expect(await listed()).toEqual([]);                      // tomorrow, local
+    await admin(`update proj_plan_items set start_date = (now() at time zone 'Pacific/Pago_Pago')::date where id = '${ACT}'`);
+    expect(await opens(a)).toBe(true);                                                           // today, local
+    await admin(`update proj_project_details set site_timezone = 'Asia/Dubai' where project_id = '${P}'`);
+    await call(U.pm, `proj_site_file_select('${CREW}', '{}'::uuid[])`);
+    await admin(`update proj_plan_items set start_date = '${day(0)}', end_date = '${day(2)}', starts_at = null, ends_at = null, tz = null where id = '${ACT}'`);
+  });
+  it("D5: on a completed project the manager can withdraw or narrow without extending what is left, and reopening never revives a withdrawn or expired selection", async () => {
+    const keep = await cloud("keep.pdf"); const drop = await cloud("drop.pdf");
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${keep}', '${drop}']::uuid[])`);
+    await admin(`update proj_site_file_grants set expires_at = now() + interval '1 hour' where crew_id = '${CREW}' and withdrawn_at is null`);
+    const expiry = async (f: string) => (await admin<{ e: string }>(`select expires_at::text e from proj_site_file_grants where crew_id = '${CREW}' and file_id = '${f}' and withdrawn_at is null`))[0]?.e;
+    const before = await expiry(keep);
+    await admin(`update proj_projects set status = 'completed' where id = '${P}'`);
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${keep}']::uuid[])`)).toMatchObject({ added: 0, withdrawn: 1 });
+    expect(await expiry(keep)).toBe(before);                                                    // narrowing did not extend the grant that remains
+    await expect(call(U.pm, `proj_site_file_select('${CREW}', array['${keep}', '${drop}']::uuid[])`)).rejects.toThrow(/read-only/);
+    // the activity has ended and the project is completed: withdrawing the last file still works
+    await admin(`update proj_plan_items set start_date = '${day(-5)}', end_date = '${day(-3)}' where id = '${ACT}'`);
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', '{}'::uuid[])`)).toMatchObject({ added: 0, withdrawn: 1 });
+    await admin(`update proj_projects set status = 'in_progress' where id = '${P}'`);
+    expect(await call(U.tech, `proj_site_file_open('${drop}')`).then(() => true, () => false)).toBe(false);
+    expect(await call(U.tech, `proj_site_file_open('${keep}')`).then(() => true, () => false)).toBe(false);
+    await admin(`update proj_plan_items set start_date = '${day(0)}', end_date = '${day(2)}' where id = '${ACT}'`);
+  });
+
   // ---- D8 ----
   it("D8: a completed project keeps reads, takes no new file, link, removal, restore, assignee or selection, and reopening restores the rules (removed people stay removed)", async () => {
     const f = await cloud("before-completion.pdf"); const gone = await cloud("removed-before.pdf");

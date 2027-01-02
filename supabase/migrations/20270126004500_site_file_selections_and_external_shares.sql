@@ -28,7 +28,7 @@ create index if not exists idx_proj_site_file_grants_file on proj_site_file_gran
 alter table proj_site_file_grants enable row level security;
 revoke all on table proj_site_file_grants from public, anon, authenticated, service_role;
 
--- The moment this grant stops counting. Asked at every read: the earliest of the expiry, the end of the activity (no grace), and withdrawal. Null = already ended or never valid.
+-- Whether this grant counts right now. Asked at every read and every Open: the assignment has started and not ended (its own schedule, no grace), the expiry has not passed and it is not withdrawn.
 create or replace function proj_site_file_grant_live(p_grant_id uuid, p_user uuid)
 returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select exists (
@@ -41,7 +41,8 @@ returns boolean language sql stable security definer set search_path = public, p
     where g.id = p_grant_id and c.user_id = p_user
       and g.withdrawn_at is null and g.expires_at > now()
       and i.status not in ('done', 'cancelled')
-      and (proj_activity_range(i.id) is null or upper(proj_activity_range(i.id)) > now())
+      -- the assignment window is the authoritative schedule in the SITE's own time zone: closed before its start, open at the start, closed at its end; a window that cannot be worked out never opens
+      and proj_activity_range(i.id) is not null and lower(proj_activity_range(i.id)) <= now() and upper(proj_activity_range(i.id)) > now()
       and p.status not in ('completed', 'archived')
       and f.deleted_at is null and not f.restricted and f.kind = 'cloud'
       and exists (select 1 from profiles pr where pr.id = p_user and pr.is_active)
@@ -50,7 +51,7 @@ $$;
 
 create or replace function proj_site_file_select(p_crew uuid, p_file_ids uuid[], p_expires_at timestamptz default null)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
-declare c proj_site_crew; v proj_projects; i proj_plan_items; v_end timestamptz; v_exp timestamptz; v_ids uuid[]; v_bad text; v_added integer := 0; v_withdrawn integer := 0;
+declare c proj_site_crew; v proj_projects; i proj_plan_items; v_end timestamptz; v_exp timestamptz; v_adding boolean; v_ids uuid[]; v_bad text; v_added integer := 0; v_withdrawn integer := 0;
 begin
   perform proj_require_user();
   select * into c from proj_site_crew where id = p_crew;
@@ -65,10 +66,17 @@ begin
   end if;
   if coalesce(array_length(v_ids, 1), 0) > 20 then raise exception 'Choose at most 20 files for one assignment' using errcode = '22023'; end if;
   if proj_dp_active_member(v.id, c.user_id) then raise exception 'This person is on the project team and already has the project''s files' using errcode = '22023'; end if;
-  v_end := case when proj_activity_range(i.id) is null then null else upper(proj_activity_range(i.id)) end;
-  v_exp := coalesce(least(p_expires_at, v_end), v_end, p_expires_at);
-  if v_exp is null then raise exception 'Choose when access ends: this assignment has no end time' using errcode = '22023'; end if;
-  if v_exp <= now() or v_exp > now() + interval '30 days' then raise exception 'Access must end within the next 30 days' using errcode = '22023'; end if;
+  -- an expiry is needed only when files are ADDED (on an open project). Withdrawing or narrowing never needs one and never changes what remains, so it can never extend it.
+  v_adding := exists (select 1 from unnest(v_ids) x where not exists (select 1 from proj_site_file_grants g where g.crew_id = c.id and g.file_id = x and g.withdrawn_at is null));
+  if v.status not in ('completed', 'archived') then
+    v_end := case when proj_activity_range(i.id) is null then null else upper(proj_activity_range(i.id)) end;
+    v_exp := coalesce(least(p_expires_at, v_end), v_end, p_expires_at);
+    if v_adding then
+      if v_exp is null then raise exception 'Choose when access ends: this assignment has no end time' using errcode = '22023'; end if;
+      -- selections may be prepared in advance: the limit is 30 days after the later of now and the start of the assignment
+      if v_exp <= now() or v_exp > greatest(now(), coalesce(lower(proj_activity_range(i.id)), now())) + interval '30 days' then raise exception 'Access must end within 30 days of the assignment start' using errcode = '22023'; end if;
+    end if;
+  end if;
   -- only ordinary working files: live, not restricted, a Microsoft file, and not held by a submission, approval, evidence or link
   select string_agg(f.original_name, ', ') into v_bad from unnest(v_ids) x
     left join proj_files f on f.id = x
@@ -80,10 +88,10 @@ begin
   update proj_site_file_grants set withdrawn_at = now(), withdrawn_by = auth.uid()
    where crew_id = c.id and withdrawn_at is null and not (file_id = any (v_ids));
   get diagnostics v_withdrawn = row_count;
-  update proj_site_file_grants set expires_at = v_exp where crew_id = c.id and withdrawn_at is null and file_id = any (v_ids) and expires_at is distinct from v_exp;
+  if v_exp is not null then update proj_site_file_grants set expires_at = v_exp where crew_id = c.id and withdrawn_at is null and file_id = any (v_ids) and expires_at is distinct from v_exp; end if;
   insert into proj_site_file_grants (crew_id, project_id, file_id, expires_at, granted_by)
     select c.id, v.id, x, v_exp, auth.uid() from unnest(v_ids) x
-    where not exists (select 1 from proj_site_file_grants g where g.crew_id = c.id and g.file_id = x and g.withdrawn_at is null);
+    where v_exp is not null and not exists (select 1 from proj_site_file_grants g where g.crew_id = c.id and g.file_id = x and g.withdrawn_at is null);
   get diagnostics v_added = row_count;
   if v_added > 0 or v_withdrawn > 0 then
     insert into proj_file_events (project_id, actor_id, event, detail) values (v.id, auth.uid(), 'site_selection_set', jsonb_build_object('crew_id', c.id, 'added', v_added, 'withdrawn', v_withdrawn));
