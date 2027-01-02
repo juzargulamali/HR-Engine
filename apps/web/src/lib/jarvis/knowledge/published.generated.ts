@@ -5191,11 +5191,11 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "technician view only",
       "site file access expires"
     ],
-    "summary": "A site-only technician opens only the working files the project's manager picks for that assignment. They can view them, not change or remove them, and access ends when the assignment ends, or earlier if you withdraw it.",
+    "summary": "A site-only technician opens only the working files the project's manager picks for that assignment. They can view them, not change or remove them. Access starts when the assignment starts (not when you press Save) and ends when it ends, or earlier if you withdraw it.",
     "steps": [
       "Open the project's Plan and find the site activity with the crew.",
       "Press Files for site-only crew, tick up to 20 files for each person and press Save.",
-      "The technician sees the short list on My Day under Files shared with you, each with the time access ends.",
+      "The technician sees the short list on My Day under Files shared with you once the assignment has started, each with the time access ends. Before the start, or if the start time is not known, nothing is shown.",
       "To take a file away, untick it and save. On a finished project you can only take files away. A file withdrawn or expired does not come back when the project is reopened."
     ],
     "links": [
@@ -5224,9 +5224,9 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "Outside sharing is off unless the company has switched it on, and only the project's manager, or a Sales employee the manager has allowed, sees it. One file goes to one named person, view only, for 7 days, as a copy of the version saved at that moment.",
     "steps": [
       "Open the project's Documents tab, choose the file under Share a file outside the company and type the person's e-mail address.",
-      "Press Review, read who can open what and until when, then press Share. The link is shown once: send it to that person.",
+      "Press Review, read who can open what and until when, then press Share. The link is shown once: send it to that person. If that person can already view this same version, the page says so with the date it ends and sends nothing new; the link is not shown again, and the end date is not moved.",
       "If the page says it could not confirm whether the file was shared, press Try again. It finishes or removes what was started and never sends a second invitation.",
-      "To stop sharing, press End sharing beside the entry in the history."
+      "To stop sharing, press End sharing beside the entry in the history. The message says when the same person still has another link to this file, because ending one link does not end the others: end each one to stop all of their access. An entry that says the link removal is waiting has ended here, but Microsoft has not confirmed the removal yet. A file can have up to ten current shares; ended or expired ones do not count."
     ],
     "links": [
       {

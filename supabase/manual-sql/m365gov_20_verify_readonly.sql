@@ -4,7 +4,7 @@ with tabs(name) as (values ('proj_file_events'), ('proj_file_assignees'), ('proj
 fns(name, signed_in) as (values
   ('proj_file_scope', true), ('proj_my_file_projects', true), ('proj_file_assignee_set', true), ('proj_file_assignee_candidates', true), ('proj_file_assignees_list', true), ('proj_files_removal_impact', true), ('proj_files_removed_list', true),
   ('proj_site_file_select', true), ('proj_site_file_selection', true), ('proj_my_site_files', true), ('proj_site_file_open', true), ('proj_file_share_allowed', true), ('proj_file_share_authorise', true), ('proj_file_shares_list', true),
-  ('proj_file_restore', false), ('proj_file_share_begin', false), ('proj_file_share_note_ref', false), ('proj_file_share_confirm', false), ('proj_file_share_fail', false), ('proj_file_share_withdraw', false), ('proj_file_share_revoked', false), ('proj_file_shares_to_revoke', false),
+  ('proj_file_restore', false), ('proj_file_share_begin', false), ('proj_file_share_note_ref', false), ('proj_file_share_confirm', false), ('proj_file_share_fail', false), ('proj_file_share_withdraw', false), ('proj_file_share_revoked', false), ('proj_file_share_others', false), ('proj_file_shares_to_revoke', false),
   ('file_legacy_retention_record', false), ('file_legacy_retention_report', false), ('proj_file_person_eligible', false), ('proj_file_events_frozen', false), ('proj_files_completed_freeze', false), ('proj_files_end_shares', false)),
 fn as (select p.oid, p.proname, p.prosecdef, p.proconfig from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in (select name from fns))
 select 1 as grp, 'table exists with row security on' as check, t.name as item,
