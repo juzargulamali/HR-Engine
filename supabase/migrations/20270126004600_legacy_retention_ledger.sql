@@ -85,6 +85,9 @@ begin
     foreach k in array array['changed','unresolved','failed','recovery','holds','copiedNotTransitioned'] loop
       if (p_findings ->> k)::int <> 0 then reasons := array_append(reasons, case k when 'changed' then 'changed_items' when 'unresolved' then 'unresolved_items' when 'failed' then 'failed_items' when 'recovery' then 'recovery_in_progress' when 'holds' then 'held_items' else 'copied_not_transitioned' end); end if;
     end loop;
+    -- the evidence must be a VERIFICATION of this exact manifest with one bound result per reviewed item (the owner command establishes that; a summary that does not say so is never positive)
+    if coalesce(p_findings ->> 'evidencePhase', '') <> 'verify' or coalesce(p_findings ->> 'identitiesExact', '') <> 'true' then reasons := array_append(reasons, 'evidence_not_verification'); end if;
+    if coalesce(p_findings ->> 'evidenceManifest', '') <> p_manifest then reasons := array_append(reasons, 'evidence_wrong_manifest'); end if;
     if coalesce(p_findings ->> 'evidenceLive', '') <> 'true' then reasons := array_append(reasons, 'evidence_not_live'); end if;
     begin at := (p_findings ->> 'evidenceAt')::timestamptz; exception when others then at := null; end;
     if at is null or at > now() + interval '5 minutes' then reasons := array_append(reasons, 'evidence_date_invalid');

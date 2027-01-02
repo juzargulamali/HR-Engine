@@ -4,7 +4,9 @@
 // A missing count is never zero, simulated or fixture evidence is never live, evidence older than the latest recorded change does not count, and any later transition, hold or recovery restarts the clock.
 export type RetentionLedger = { manifestHash: string; transitionVerifiedAt: string | null; cutoverAcceptedAt: string | null; /** the latest later transition, hold or recovery: the clock never starts before it */ lastChangeAt?: string | null };
 /** `verifiedRows` is every row the verify run accounted for; `manifestRows` every row of the reviewed manifest: they must be equal. `evidenceLive` is true only for a run against the real target. */
-export type Findings = { changed: number; unresolved: number; failed: number; recovery: number; holds: number; copiedNotTransitioned: number; verifiedRows: number; manifestRows: number; evidenceLive: boolean; evidenceAt: string | null };
+export type Findings = { changed: number; unresolved: number; failed: number; recovery: number; holds: number; copiedNotTransitioned: number; verifiedRows: number; manifestRows: number; evidenceLive: boolean; evidenceAt: string | null;
+  /** The phase the evidence came from: only "verify" counts. `evidenceManifest` is the fingerprint it names. `identitiesExact` is true only when every reviewed item has exactly one result bound to its own identity. */
+  evidencePhase: string | null; evidenceManifest: string | null; identitiesExact: boolean };
 const DAY = 86_400_000;
 export const RETENTION_DAYS = 30;
 
@@ -40,6 +42,8 @@ export function eligibilityReport(l: RetentionLedger, f: Findings | null, now: D
     if (f.recovery) reasons.push("recovery_in_progress");
     if (f.holds) reasons.push("held_items");
     if (f.copiedNotTransitioned) reasons.push("copied_not_transitioned");
+    if (f.evidencePhase !== "verify" || f.identitiesExact !== true) reasons.push("evidence_not_verification");
+    if (f.evidenceManifest !== l.manifestHash) reasons.push("evidence_wrong_manifest");
     if (f.evidenceLive !== true) reasons.push("evidence_not_live");
     const at = f.evidenceAt ? Date.parse(f.evidenceAt) : NaN;
     if (Number.isNaN(at) || at > now.getTime() + 5 * 60_000) reasons.push("evidence_date_invalid");

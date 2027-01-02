@@ -8,7 +8,7 @@ import { evidenceOf } from "./evidence";
 import { InventoryError, parseInventory, parseListing, parseRecordFacts } from "./inventory";
 import { ApprovalError, manifestHash, parseApproval, type Manifest } from "./manifest";
 import { MIGRATION_ACTOR } from "./pgRefs";
-import { findingsOf, runGuarded, runInventory, runVerify } from "./phases";
+import { findingsOf, runGuarded, runInventory, runVerifyBound } from "./phases";
 import { eligibilityReport, type RetentionLedger } from "./retention";
 import { directorySource } from "./source";
 import { fixtureTarget, simulatedTarget, type CliHooks, type CliTarget } from "./cli";
@@ -141,15 +141,18 @@ export async function runPhaseCli(argv: string[], hooks: PhaseHooks = {}): Promi
       return m.listingProblems.length ? 1 : 0;
     }
     if (word === "verify") {
-      const r = await runVerify(deps, rows, listing);
-      let mh: string | undefined; if (manFile && existsSync(manFile)) { try { mh = (JSON.parse(readFileSync(manFile, "utf8")) as Manifest).hash; } catch { mh = undefined; } }
-      if (evFile) write(evFile, evidenceOf(r, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live", manifestHash: mh, generatedAt: now.toISOString() }));
-      log(`Result: ${JSON.stringify(r.totals)}`);
-      return r.retirementBlocked ? 1 : 0;
+      if (!manFile) { log("Refused: verify needs --manifest (the reviewed one). Nothing was changed."); return 2; }
+      let rv: Manifest; try { rv = JSON.parse(readFileSync(manFile, "utf8")) as Manifest; } catch { log("Refused: the reviewed manifest could not be read."); return 2; }
+      if (!rv || !Array.isArray(rv.rows) || manifestHash(rv) !== rv.hash) { log("Refused: the manifest does not match its own fingerprint."); return 2; }
+      const v = await runVerifyBound(deps, rows, rv, listing);
+      if (v.refused) { log(`Stopped: what is in the old store or the approved libraries is not the reviewed inventory (${v.refused.join(", ")}). No evidence was written.`); return 2; }
+      if (evFile) write(evFile, evidenceOf(v.report, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live", manifestHash: rv.hash, generatedAt: now.toISOString(), phase: "verify", binds: v.binds }));
+      log(`Result: ${JSON.stringify(v.report.totals)}`);
+      return v.report.retirementBlocked ? 1 : 0;
     }
     const out = await runGuarded(deps, rows, { reviewed: reviewed!, approval: approval!, phase: word, listing, now, concurrency: Number(f.get("--concurrency") ?? 1), lockFile: `${cpFile}.lock` });
     if (out.refused) { log(`Stopped before any change: ${out.refused.join(", ")}.`); return 2; }
-    if (evFile) write(evFile, evidenceOf(out.report, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live", manifestHash: reviewed?.hash, generatedAt: now.toISOString() }));
+    if (evFile) write(evFile, evidenceOf(out.report, { target: targetKind, inventoryRows: rows.length, simulated: targetKind !== "live", manifestHash: reviewed?.hash, generatedAt: now.toISOString(), phase: word }));
     log(`Result: ${JSON.stringify(out.report.totals)}`);
     return out.report.retirementBlocked ? 1 : 0;
   } catch { log("Interrupted. Re-run the same command to resume from the checkpoint file."); return 3; }

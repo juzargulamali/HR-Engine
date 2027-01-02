@@ -76,7 +76,7 @@ describe("Microsoft 365 files: company assignments and the retention ledger", ()
     expect(new Date(r.retention_start).toISOString().slice(0, 10)).toBe(c.slice(0, 10));
     expect(r.eligible_for_owner_review).toBe(false);
   });
-  const GOOD = (o: Row = {}) => ({ changed: 0, unresolved: 0, failed: 0, recovery: 0, holds: 0, copiedNotTransitioned: 0, verifiedRows: 12, manifestRows: 12, evidenceLive: true, evidenceAt: new Date().toISOString(), ...o });
+  const GOOD = (o: Row = {}) => ({ changed: 0, unresolved: 0, failed: 0, recovery: 0, holds: 0, copiedNotTransitioned: 0, verifiedRows: 12, manifestRows: 12, evidenceLive: true, evidenceAt: new Date().toISOString(), evidencePhase: "verify", evidenceManifest: "fedcba9876543210fedc", identitiesExact: true, ...o });
   it("row 134: thirty full days with complete, live, current findings and none open is eligible for an OWNER REVIEW only; recording a fact never reports eligibility; the report changes and deletes nothing", async () => {
     const M2 = "fedcba9876543210fedc";
     await record(M2, "transition_verified", new Date(Date.now() - 31 * 86400_000).toISOString());
@@ -96,6 +96,13 @@ describe("Microsoft 365 files: company assignments and the retention ledger", ()
     expect(await reasons(GOOD({ changed: "x" }))).toEqual(["findings_incomplete"]);
     expect(await reasons(GOOD({ verifiedRows: 11 }))).toEqual(["totals_incomplete"]);
     expect(await reasons(GOOD({ recovery: 1 }))).toEqual(["recovery_in_progress"]);
+    // the evidence must be a verification of THIS manifest with every reviewed item bound to its own result; a summary that does not say so is never positive
+    expect(await reasons(GOOD({ evidencePhase: "transition" }))).toEqual(["evidence_not_verification"]);
+    expect(await reasons(GOOD({ evidencePhase: undefined }))).toEqual(["evidence_not_verification"]);
+    expect(await reasons(GOOD({ identitiesExact: false }))).toEqual(["evidence_not_verification"]);
+    expect(await reasons(GOOD({ identitiesExact: undefined }))).toEqual(["evidence_not_verification"]);
+    expect(await reasons(GOOD({ evidenceManifest: "0123456789abcdef0123" }))).toEqual(["evidence_wrong_manifest"]);
+    expect(await reasons(GOOD({ evidenceManifest: undefined }))).toEqual(["evidence_wrong_manifest"]);
     expect(await reasons(GOOD({ evidenceLive: false }))).toEqual(["evidence_not_live"]);
     expect(await reasons(GOOD({ evidenceLive: undefined }))).toEqual(["evidence_not_live"]);
     expect(await reasons(GOOD({ evidenceAt: new Date(Date.now() - 45 * 86400_000).toISOString() }))).toEqual(["evidence_stale"]);      // older than the start of the clock
@@ -106,7 +113,7 @@ describe("Microsoft 365 files: company assignments and the retention ledger", ()
     const M3 = "1234567890abcdef1234";
     await record(M3, "transition_verified", new Date(Date.now() - 60 * 86400_000).toISOString());
     await record(M3, "cutover_accepted", new Date(Date.now() - 50 * 86400_000).toISOString());
-    expect(await report(M3, GOOD())).toMatchObject({ eligible_for_owner_review: true });
+    expect(await report(M3, GOOD({ evidenceManifest: M3 }))).toMatchObject({ eligible_for_owner_review: true });
     const later = new Date(Date.now() - 5 * 86400_000).toISOString();
     const r = await record(M3, "later_change", later);
     expect(new Date(r.retention_start).toISOString().slice(0, 10)).toBe(later.slice(0, 10));

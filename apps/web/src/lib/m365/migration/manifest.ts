@@ -21,6 +21,8 @@ const short = (v: string) => sha256Hex(new TextEncoder().encode(v)).slice(0, 16)
 export const manifestHash = (m: Pick<Manifest, "rows" | "libraries" | "listingProblems">) =>
   sha256Hex(new TextEncoder().encode(JSON.stringify({ r: [...m.rows].sort((a, b) => a.id.localeCompare(b.id)), l: [...m.libraries].sort((a, b) => `${a.company}${a.group}`.localeCompare(`${b.company}${b.group}`)), p: m.listingProblems })));
 
+/** The exact identity of one reviewed item: who it belongs to, where it goes and which bytes. Verification evidence carries this for every item, so a result can only stand for the item that was reviewed. */
+export const bindOf = (r: ManifestRow): string => short(JSON.stringify([r.id, r.module, r.company, r.family, r.record, r.slot, r.purpose, r.audience, r.destination, r.sha256, r.size]));
 /** Classify ONE row with reads only. Never copies, never registers. Order matters: the most specific reason wins and every reason but "ready" is a hold. */
 export async function classifyRow(deps: MigrationDeps, rows: MigrationRow[], r: MigrationRow, ctx = { klass: classify(rows), amb: ambiguousMappings(rows) }): Promise<{ class: RowClass; sha256: string | null; size: number | null }> {
   const none = (c: RowClass) => ({ class: c, sha256: null, size: null });
@@ -97,6 +99,28 @@ export function driftOf(reviewed: Manifest, fresh: Manifest, approval: Approval,
     if (b.class !== r.class && !progressed) out.add("class_changed");
     // the approval is for THIS row of THIS company, record, slot, purpose, audience and destination: swapping two rows' mappings, or moving a row to another company or library, is never progress
     if (b.company !== r.company || b.family !== r.family || b.module !== r.module || b.record !== r.record || b.slot !== r.slot || b.purpose !== r.purpose || b.audience !== r.audience || b.destination !== r.destination) out.add("binding_changed");
+  }
+  const lib = (m: Manifest) => new Map(m.libraries.map((l) => [`${l.company}|${l.group}`, JSON.stringify(l)]));
+  const a = lib(reviewed), b = lib(fresh);
+  for (const [k, v] of a) { if (!b.has(k)) out.add("target_unresolved"); else if (b.get(k) !== v) out.add("library_changed"); }
+  for (const k of b.keys()) if (!a.has(k)) out.add("library_changed");
+  return [...out];
+}
+
+/**
+ * Verification is read-only and is bound to the REVIEWED manifest: the fresh pass must show exactly the reviewed items, each with the same company, family, module, record, slot, purpose, audience, destination and bytes,
+ * in the same approved libraries. The only change allowed is the legitimate one: a reviewed "ready" item that is now "already_migrated". Anything else means the evidence would not be about the reviewed items: stop.
+ */
+export function verifyDrift(reviewed: Manifest, fresh: Manifest): Drift[] {
+  const out = new Set<Drift>();
+  if (fresh.listingProblems.length) out.add("listing_unreconciled");
+  const before = new Map(reviewed.rows.map((r) => [r.id, r]));
+  if (before.size !== reviewed.rows.length || fresh.rows.length !== reviewed.rows.length || new Set(fresh.rows.map((r) => r.id)).size !== fresh.rows.length || fresh.rows.some((r) => !before.has(r.id))) out.add("row_set_changed");
+  for (const r of fresh.rows) {
+    const b = before.get(r.id); if (!b) continue;
+    if (b.sha256 !== r.sha256 || b.size !== r.size) out.add("source_changed");
+    if (b.class !== r.class && !(b.class === "ready" && r.class === "already_migrated")) out.add("class_changed");
+    if (bindOf({ ...b, sha256: r.sha256, size: r.size }) !== bindOf(r)) out.add("binding_changed");
   }
   const lib = (m: Manifest) => new Map(m.libraries.map((l) => [`${l.company}|${l.group}`, JSON.stringify(l)]));
   const a = lib(reviewed), b = lib(fresh);
