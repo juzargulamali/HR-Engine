@@ -28,6 +28,12 @@ let hr: Person, ceo: Person, manager: Person, finEmp: Person, emp: Person;
 let before: string[] = [];
 let leave = "";
 let claim = "";
+// a claim a settlement approved before this upgrade and later reopened, and one it approved that is also on an unsent run
+let leaverVersion = "";
+let held = "";
+let overlapped = "";
+let overlapRun = "";
+let leaver: Person;
 
 beforeAll(async () => {
   await db.setupBefore(ROWS[0]!);
@@ -71,6 +77,20 @@ beforeAll(async () => {
   const saved = (await run(finEmp, "select expense_save($1::jsonb) as v", [JSON.stringify({ kind: "internal", employee_id: finEmp.employeeId, expense_date: today, amount: 55, category: "travel", purpose: "Fictional", receipt_path: `${COMPANY_AE}/${finEmp.employeeId}/receipts/u.pdf` })]))[0]!.v;
   await run(finEmp, "select expense_submit($1, $2, null)", [saved.claim_id, saved.version]);
   claim = saved.claim_id;
+  // settlements that already exist at upgrade time, shaped as the installed rows store them
+  leaver = await fx.newPerson(COMPANY_AE, "AE");
+  leaverVersion = randomUUID();
+  [held, overlapped, overlapRun] = [randomUUID(), randomUUID(), randomUUID()];
+  await db.seed(`set session_replication_role = replica;
+    update employees set employment_status = 'terminated', termination_date = '${today}' where id = '${leaver.employeeId}';
+    insert into reimbursement_claims (id, employee_id, currency, status, total_amount, claim_date) values ('${held}', '${leaver.employeeId}', 'AED', 'approved', 70, '${today}'), ('${overlapped}', '${leaver.employeeId}', 'AED', 'approved', 70, '${today}');
+    insert into payroll_export_runs (id, company_id, period_month, period_year, status, generated_by) values ('${overlapRun}', '${COMPANY_AE}', 12, 2026, 'draft', '${hr.userId}');
+    insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id) values ('${overlapRun}', '${leaver.employeeId}', 'reimbursement', 70, 'AED', 'reimbursement_claim', '${overlapped}');
+    insert into final_settlement_statements (id, employee_id, company_id, country_code, version_no, period_start, period_end, status, inputs, figures, unresolved, inputs_fingerprint, currency, total_amount, prepared_by, finance_checked_by, finance_checked_at, approved_by, approved_at, reopened_by, reopened_at, reopen_reason)
+      values ('${leaverVersion}', '${leaver.employeeId}', '${COMPANY_AE}', 'AE', 1, '2026-01-01', '${today}', 'reopened', '{}'::jsonb,
+        '{"claims":{"payable_amount":140,"approved_not_on_run":[{"id":"${held}","amount":70,"currency":"AED"},{"id":"${overlapped}","amount":70,"currency":"AED"}]}}'::jsonb, '[]'::jsonb, 'x', 'AED', 140,
+        '${hr.userId}', '${finEmp.userId}', now(), '${ceo.userId}', now(), '${hr.userId}', now(), 'Fictional correction');
+    set session_replication_role = origin`);
 }, 300_000);
 afterAll(async () => { await db.teardown(); });
 
@@ -89,6 +109,21 @@ describe("upgrade from row 119", () => {
     expect(await preserved()).toEqual(before);
     expect(await results("20_verify_readonly")).toEqual([]);
     expect(await results("00_preflight_readonly")).toEqual([]);
+  });
+
+  it("claims of settlements approved before the upgrade are reported, held or refused a second route, and their history is untouched", async () => {
+    const findings = async () => (await admin<{ finding: string; claim_id: string }>(pack("25_settlement_overlap_readonly"))).map((r) => [r.finding, r.claim_id]).sort();
+    expect(await findings()).toEqual([["also on payroll", overlapped], ["reopened, not on another route", held]].sort());
+    const state = async (id: string) => (await admin<{ s: string | null }>(`select _claim_settlement_state('${id}') as s`))[0]!.s;
+    expect([await state(held), await state(overlapped)]).toEqual(["settlement_unconfirmed", "settlement_unconfirmed"]);
+    await expect(db.seed(`update payroll_export_runs set status = 'submitted' where id = '${overlapRun}'`)).rejects.toThrow(/final settlement covers/);
+    const other = await fx.newPerson(COMPANY_AE, "AE", ["finance"]);
+    const history = async () => (await preserved()).filter((l) => /settlement versions|payroll|reimbursement claims|expense payments/.test(l));
+    const kept = await history();
+    await expect(run(other, "select final_settlement_payment_answer($1, $2, 'unpaid', 'Nothing was transferred')", [leaverVersion, held])).resolves.toBeDefined();
+    expect(await state(held)).toBeNull();
+    expect(await history()).toEqual(kept); // the answer rewrites no version, claim, line or payment
+    before = await preserved();
   });
 
   it("the preview writes nothing; the reconciliation moves only the proven one and a second pass moves nothing", async () => {

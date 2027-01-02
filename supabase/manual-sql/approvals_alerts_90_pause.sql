@@ -1,6 +1,6 @@
 -- CHANGES THE DATABASE. Pauses the new actions of rows 128 to 131 without deleting anything or undoing any decision.
 -- Kept working on purpose: recording and confirming or reconciling a direct payment already reserved (so no claim is stranded or paid twice),
--- the reservation guards, every reader, and the corrected eligibility rules. Resume with approvals_alerts_91_resume.sql.
+-- the reservation guards, the final settlement holds and Finance's answers to them, every reader, and the corrected eligibility rules. Resume with approvals_alerts_91_resume.sql.
 begin;
 revoke execute on function public.hr_self_clock_propose(uuid,timestamptz,text) from authenticated;
 revoke execute on function public.hr_self_clock_decide(uuid,integer,boolean,text) from authenticated;

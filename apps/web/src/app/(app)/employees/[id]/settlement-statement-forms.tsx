@@ -104,7 +104,7 @@ export function ReopenSettlementForm({ employeeId, statementId, versionNo }: { e
       <form action={action} className="mt-3 space-y-3" data-testid="settlement-reopen-form">
         <input type="hidden" name="employeeId" value={employeeId} />
         <input type="hidden" name="statementId" value={statementId} />
-        <p className="text-muted-foreground">Use this when something outside these figures changed. The version is kept for the record; HR then saves a new one.</p>
+        <p className="text-muted-foreground">Use this when something outside these figures changed. The version is kept for the record; HR then saves a new one. Reopening does not mean anything was unpaid: reimbursements an approved version included are held until Finance confirms.</p>
         <div className="space-y-1.5">
           <Label htmlFor="settlement-reopen-reason">Reason</Label>
           <Textarea id="settlement-reopen-reason" name="reason" rows={2} maxLength={2000} required defaultValue={state.values?.reason ?? ""} />

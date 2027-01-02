@@ -689,9 +689,10 @@ describe("row 131: a Finance employee's own expense", () => {
 
   describe("a reversed expense of someone who is leaving (payroll and final settlement)", () => {
     let period = 0;
+    const month = (n: number) => [((n - 1) % 12) + 1, 2034 + Math.floor((n - 1) / 12)]; // one run a month, however many runs the tests make
     const runPayroll = async (id: string = randomUUID()) => {
       period += 1;
-      await run(hr, "insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, 2034, $4)", [id, COMPANY_AE, period, hr.userId]);
+      await run(hr, "insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, $4, $5)", [id, COMPANY_AE, ...month(period), hr.userId]);
       await run(hr, "select count(*) from generate_payroll_export_lines($1)", [id]);
       return id;
     };
@@ -745,32 +746,216 @@ describe("row 131: a Finance employee's own expense", () => {
       expect(await events(t.x.claim_id)).toEqual(before);
     });
 
-    it("settlement first: what an approved settlement already owes does not reach ordinary payroll as well", async () => {
+    const state = async (claimId: string) => (await one<{ s: string | null }>(`select _claim_settlement_state('${claimId}') as s`)).s;
+    const position = async (claimId: string) => (await value<Row[]>(finance, "(select coalesce(jsonb_agg(p), '[]'::jsonb) from claim_payroll_positions($1) p)", [[claimId]]))[0]?.payroll_position;
+    const step = async (claimId: string) => (await one<{ next: string }>(`select expense_step('${claimId}') ->> 'next' as next`)).next;
+    const answer = (who: Person, statementId: string, claimId: string, choice: string, note: string | null = "Checked against the bank statement") =>
+      value<string>(who, "final_settlement_payment_answer($1, $2, $3, $4)", [statementId, claimId, choice, note]);
+    const open = async (employee: string, who: Person = finance) => ((await value<Row>(who, "final_settlement_payment_checks($1)", [employee])).open as Row[]);
+    const amounts = (list: Row[]) => Object.fromEntries(list.map((c) => [c.id ?? c.claim_id, Number(c.amount)]));
+    const byHand = async (runId: string, employee: string, claimId: string, amount: number) =>
+      run(finance, "insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id, is_manual, created_by) values ($1, $2, 'reimbursement', $3, 'AED', 'reimbursement_claim', $4, true, $5)", [runId, employee, amount, claimId, finance.userId]);
+    const payments = async (claimId: string, amount: number) =>
+      value(finance, "expense_record_payment($1, $2, $3, 'AED', 'REF-HAND', null, $4)", [claimId, today, String(amount), await file(finance, `hand-${randomUUID()}`)]);
+    const reopen = (id: string) => value<Row>(hr, "final_settlement_reopen($1, $2)", [id, "The settlement is being redone."]);
+    const save = async (employee: string) => value<Row>(hr, "final_settlement_save($1, $2, $3)", [employee, (await view(employee)).live.fingerprint, "Reconciled with the records."]);
+    /** An older claim with no expense record at all, as entered before expenses existed. */
+    async function legacy(employee: string, amount: number) {
+      const id = randomUUID();
+      await db.seed(`insert into reimbursement_claims (id, employee_id, currency, status) values ('${id}', '${employee}', 'AED', 'draft');
+        insert into reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount) values ('${id}', 1, '${today}', 'travel', ${amount});
+        update reimbursement_claims set status = 'approved' where id = '${id}';`);
+      return id;
+    }
+
+    it("settlement first: every claim the approved settlement adds is paid no other way, ordinary, reversed or old", async () => {
       const t = await leaving("REF-80");
+      const old = await legacy(t.who.employeeId, t.otherAmount); // the same value as another claim: matched by identity, never by amount
+      const unrelated = await claim(finEmp);
+      await value(ceo, "expense_founder_clear($1, $2)", [unrelated.claim_id, unrelated.version]);
       const approved = await approveSettlement(t.who.employeeId);
-      expect(ids(approved.figures.claims.approved_not_on_run)).toEqual([t.x.claim_id, t.other.claim_id].sort());
-      expect(approved.figures.claims.payable_amount).toBe(t.amount + t.otherAmount);
+      const mineIds = [t.x.claim_id, t.other.claim_id, old].sort();
+      expect(ids(approved.figures.claims.approved_not_on_run)).toEqual(mineIds);
+      expect(approved.figures.claims.payable_amount).toBe(t.amount + t.otherAmount * 2);
+      expect([approved.figures.currency, approved.figures.claims.held]).toEqual(["AED", undefined]);
       const runId = await runPayroll();
       await again(runId);
       await runPayroll();
-      expect(await lines(t.x.claim_id)).toEqual([]);
-      // still owed once, by the settlement: its approved version is unchanged and current, and nothing else can pay it
+      for (const id of mineIds) {
+        expect(await lines(id)).toEqual([]);
+        expect(await state(id)).toBe("in_final_settlement");
+        expect(await position(id)).toBe("in_final_settlement");
+        await expect(byHand(runId, t.who.employeeId, id, t.otherAmount)).rejects.toThrow(/final settlement/);
+        await expect(payments(id, id === t.x.claim_id ? t.amount : t.otherAmount)).rejects.toThrow(/final settlement/);
+      }
+      expect(await lines(unrelated.claim_id)).toHaveLength(1); // an unrelated person's claim is paid as usual
+      expect(await step(t.other.claim_id)).toMatch(/Included in final settlement/);
+      expect(await mine(finance, t.other.claim_id)).toMatchObject({ settlement: "in_final_settlement", can_reserve: false });
+      await expect(value(t.who, "expense_direct_reserve($1)", [t.other.claim_id])).rejects.toThrow(/paid through payroll|final settlement/);
+      await expect(value(t.who, "expense_direct_reserve($1)", [t.x.claim_id])).rejects.toThrow(/through payroll|final settlement/);
+      // approving it neither removes its own claims nor makes it out of date, and saving again changes nothing
       const now = await view(t.who.employeeId);
-      // the ordinary comparison expense did go onto payroll, which is what marks the version out of date
-      expect(now).toMatchObject({ latest_out_of_date: true, latest_changed: ["claims"] });
-      expect(await lines(t.other.claim_id)).toHaveLength(1);
-      expect(await one(`select total_amount::float8 as total, status from final_settlement_statements where employee_id = '${t.who.employeeId}' order by version_no desc limit 1`)).toEqual({ total: t.amount + t.otherAmount + Number(approved.figures.leave.amount ?? 0), status: "approved" });
-      expect((await one<{ next: string }>(`select expense_step('${t.x.claim_id}') ->> 'next' as next`)).next).toMatch(/approved final settlement/);
-      expect(await mine(finance, t.x.claim_id)).toMatchObject({ in_settlement: true, can_reserve: false });
-      await expect(value(t.who, "expense_direct_reserve($1)", [t.x.claim_id])).rejects.toThrow(/through payroll/);
-      await expect(value(finance, "expense_record_payment($1, $2, $3, 'AED', 'REF-HAND', null, $4)", [t.x.claim_id, today, String(t.amount), await file(finance, `hand-${n}`)])).rejects.toThrow(/through payroll/);
-      await expect(run(finance, "insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id, is_manual, created_by) values ($1, $2, 'reimbursement', $3, 'AED', 'reimbursement_claim', $4, true, $5)", [runId, t.who.employeeId, t.amount, t.x.claim_id, finance.userId])).rejects.toThrow(/approved final settlement|row-level security/);
-      // reopening the settlement gives it back to payroll, once: no entitlement is lost
-      await value(cto, "final_settlement_reopen($1, $2)", [approved.id, "The settlement is being redone."]);
-      await again(runId);
+      expect(now).toMatchObject({ latest_out_of_date: false });
+      expect(ids(now.live.figures.claims.approved_not_on_run)).toEqual(mineIds);
+      await expect(save(t.who.employeeId)).rejects.toThrow(/already covers these figures/);
+      // a claim approved afterwards is not part of it, and reaches payroll once
+      const later = await legacy(t.who.employeeId, 21);
+      expect(await state(later)).toBeNull();
       await runPayroll();
-      expect(await lines(t.x.claim_id)).toEqual([{ employee_id: t.who.employeeId, amount: t.amount, currency: "AED" }]);
-      expect((await view(t.who.employeeId)).live.figures.claims.payable_amount).toBe(0);
+      expect(await lines(later)).toEqual([{ employee_id: t.who.employeeId, amount: 21, currency: "AED" }]);
+      expect(await events(t.x.claim_id)).not.toContainEqual({ action: "repayment returned to payroll" });
+    });
+
+    it("reopened by HR: held on every route until Finance says, with paid, unpaid and unsure answered claim by claim", async () => {
+      const t = await leaving("REF-81");
+      const old = await legacy(t.who.employeeId, 31);
+      const approved = await approveSettlement(t.who.employeeId);
+      const all = [t.x.claim_id, t.other.claim_id, old];
+      await reopen(approved.id);
+      const runId = await runPayroll();
+      for (const id of all) {
+        expect(await state(id)).toBe("settlement_unconfirmed");
+        expect(await position(id)).toBe("settlement_unconfirmed");
+        expect(await lines(id)).toEqual([]);
+        await expect(byHand(runId, t.who.employeeId, id, 31)).rejects.toThrow(/Finance needs to confirm/);
+        await expect(payments(id, id === old ? 31 : id === t.x.claim_id ? t.amount : t.otherAmount)).rejects.toThrow(/Finance needs to confirm/);
+      }
+      await expect(value(t.who, "expense_direct_reserve($1)", [t.other.claim_id])).rejects.toThrow(/paid through payroll|Finance needs to confirm/);
+      // the reservation itself is refused by the database, whichever function asks
+      await expect(db.seed(`insert into expense_direct_reservations (claim_id, clearance_id, amount, currency, reserved_by) select '${t.x.claim_id}', id, 1, 'AED', '${finance.userId}' from expense_founder_clearances where claim_id = '${t.x.claim_id}' limit 1`)).rejects.toThrow(/Finance needs to confirm/);
+      expect(amounts(await open(t.who.employeeId))).toEqual({ [t.x.claim_id]: t.amount, [t.other.claim_id]: t.otherAmount, [old]: 31 });
+      // a replacement version lists them as held and does not add them
+      const replacement = await save(t.who.employeeId);
+      expect(replacement.figures.claims).toMatchObject({ payable_amount: 0, approved_not_on_run: [] });
+      expect(amounts(replacement.figures.claims.held)).toEqual({ [t.x.claim_id]: t.amount, [t.other.claim_id]: t.otherAmount, [old]: 31 });
+      expect(replacement.unresolved.map((i: Row) => i.code)).toContain("claims_payment_unconfirmed");
+      // who may answer: Finance of the company, never HR, the person owed, another company or the one who reopened it
+      const finOther = await newPerson(COMPANY_OTHER, "AE", ["finance"]);
+      for (const who of [hr, ceo, t.who, finOther]) await expect(answer(who, approved.id, old, "paid")).rejects.toThrow(/Only Finance/);
+      const both = await newPerson(COMPANY_AE, "AE", ["finance", "hr_admin"]);
+      const t2 = await leaving("REF-82");
+      const a2 = await approveSettlement(t2.who.employeeId);
+      await value(both, "final_settlement_reopen($1, $2)", [a2.id, "I am correcting it."]);
+      await expect(answer(both, a2.id, t2.other.claim_id, "unpaid")).rejects.toThrow(/another Finance person/);
+      expect((await open(t2.who.employeeId, both))[0]).toMatchObject({ can_answer: false, reopened_by_you: true });
+      expect((await value<Row[]>(both, "final_settlement_payment_tasks()")).map((x) => x.employee_id)).not.toContain(t2.who.employeeId);
+      const lapsed = await newPerson(COMPANY_AE, "AE", ["finance"]);
+      await db.seed(`update user_roles set revoked_at = now() where user_id = '${lapsed.userId}'`);
+      await expect(answer(lapsed, approved.id, old, "paid")).rejects.toThrow(/Only Finance/);
+      // one task for each person, whatever the number of claims
+      expect((await value<Row[]>(finance, "final_settlement_payment_tasks()")).filter((x) => x.employee_id === t.who.employeeId)).toEqual([expect.objectContaining({ claims: 3 })]);
+      // the person owed, another company and an ordinary colleague cannot read the questions or answers either
+      for (const who of [t.who, finOther, await newPerson(COMPANY_AE, "AE")]) await expect(value(who, "final_settlement_payment_checks($1)", [t.who.employeeId])).rejects.toThrow(/not found|not permitted/);
+      // a payment or a sent line already on record is a conflict: it cannot be released as unpaid, only held or confirmed
+      const sentRun = await runPayroll();
+      await db.seed(`set session_replication_role = replica; insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id, is_manual, created_by) values ('${sentRun}', '${t.who.employeeId}', 'reimbursement', 31, 'AED', 'reimbursement_claim', '${old}', false, '${hr.userId}');
+        update payroll_export_runs set sent_at = now() where id = '${sentRun}'; set session_replication_role = origin`);
+      expect((await open(t.who.employeeId)).find((c) => c.claim_id === old)?.unpaid_blocked).toMatch(/held for reconciliation/);
+      await expect(answer(finance, approved.id, old, "unpaid", "Nothing left the account")).rejects.toThrow(/held for reconciliation/);
+      expect(await state(old)).toBe("settlement_unconfirmed");
+      await db.seed(`set session_replication_role = replica; delete from payroll_export_lines where source_reference_id = '${old}'; set session_replication_role = origin`);
+      await expect(answer(finance, approved.id, old, "unpaid", "no")).rejects.toThrow(/at least 10/);
+      await expect(answer(finance, replacement.id, old, "paid")).rejects.toThrow(/not part of that settlement/);
+      expect(await answer(finance, approved.id, t.x.claim_id, "paid", "Bank reference FIC-900")).toBe("paid");
+      expect(await answer(finance, approved.id, t.x.claim_id, "paid", "Bank reference FIC-900")).toBe("paid"); // a lost reply repeats safely
+      await expect(answer(finance, approved.id, t.x.claim_id, "unpaid")).rejects.toThrow(/already answered/);
+      expect(await answer(finance, approved.id, t.other.claim_id, "unpaid", "Nothing left the account")).toBe("unpaid");
+      expect(await answer(finance, approved.id, old, "unsure", null)).toBe("unsure");
+      expect([await state(t.x.claim_id), await state(t.other.claim_id), await state(old)]).toEqual(["settlement_paid", null, "settlement_unconfirmed"]);
+      expect((await open(t.who.employeeId)).map((c) => [c.claim_id, c.last_answer])).toEqual([[old, "unsure"]]);
+      await runPayroll();
+      expect(await lines(t.other.claim_id)).toEqual([{ employee_id: t.who.employeeId, amount: t.otherAmount, currency: "AED" }]);
+      expect([await lines(t.x.claim_id), await lines(old)]).toEqual([[], []]);
+      // finished later; the stored answers are history and cannot be edited
+      expect(await answer(finance, approved.id, old, "unpaid", "Confirmed nothing was sent")).toBe("unpaid");
+      await runPayroll();
+      await runPayroll();
+      expect(await lines(old)).toEqual([{ employee_id: t.who.employeeId, amount: 31, currency: "AED" }]);
+      expect(await admin(`select answer, amount::float8 as amount from final_settlement_claim_answers where claim_id = '${old}' order by seq`)).toEqual([{ answer: "unsure", amount: 31 }, { answer: "unpaid", amount: 31 }]);
+      await expect(db.seed(`update final_settlement_claim_answers set answer = 'paid' where claim_id = '${old}'`)).rejects.toThrow(/never changed/);
+      // the next version adds neither the paid one nor those payroll now carries
+      const next = await save(t.who.employeeId);
+      expect(next.figures.claims.payable_amount).toBe(0);
+      expect(ids(next.figures.claims.held)).toEqual([t.x.claim_id]);
+      expect(next.unresolved.map((i: Row) => i.code)).not.toContain("claims_payment_unconfirmed");
+      await approveSettlement(t.who.employeeId).catch(() => undefined);
+      expect(await lines(t.x.claim_id)).toEqual([]);
+    });
+
+    it("replaced by saving changed figures: the earlier approval's claims are held, and a verified unpaid one is owed once", async () => {
+      const t = await leaving("REF-83");
+      const approved = await approveSettlement(t.who.employeeId);
+      // a change HR records makes the approved version out of date; saving reopens it by itself
+      await db.seed(`insert into employee_loans (employee_id, loan_type, amount, currency, issued_date, created_by) values ('${t.who.employeeId}', 'loan', 5, 'AED', '${today}', '${hr.userId}')`);
+      const replacement = await save(t.who.employeeId);
+      expect(replacement.version_no).toBe(approved.version_no + 1);
+      expect(replacement.figures.claims.payable_amount).toBe(0);
+      expect(ids(replacement.figures.claims.held)).toEqual([t.x.claim_id, t.other.claim_id].sort());
+      expect(await save(t.who.employeeId)).toMatchObject({ replayed: true, id: replacement.id });
+      await runPayroll();
+      expect([await lines(t.x.claim_id), await lines(t.other.claim_id)]).toEqual([[], []]);
+      await answer(finance, approved.id, t.other.claim_id, "unpaid", "Nothing left the account");
+      await answer(finance, approved.id, t.x.claim_id, "paid", "Bank reference FIC-901");
+      // the released claim goes to the next version, which then owes it; payroll no longer can
+      const next = await approveSettlement(t.who.employeeId);
+      expect(next.figures.claims.payable_amount).toBe(t.otherAmount);
+      expect(await state(t.other.claim_id)).toBe("in_final_settlement");
+      await runPayroll();
+      expect([await lines(t.x.claim_id), await lines(t.other.claim_id)]).toEqual([[], []]);
+    });
+
+    it("an earlier period's approval, and a run prepared before this rule: held, shown in reports and never sent with the claim", async () => {
+      const t = await leaving("REF-86");
+      const runId = await runPayroll(); // not a thing the database allows after approval: stands for a run prepared before the upgrade
+      await db.seed(`set session_replication_role = replica; delete from payroll_export_lines where source_reference_id in ('${t.other.claim_id}', '${t.x.claim_id}'); set session_replication_role = origin`);
+      const approved = await approveSettlement(t.who.employeeId);
+      await db.seed(`set session_replication_role = replica; insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id, is_manual, created_by)
+        values ('${runId}', '${t.who.employeeId}', 'reimbursement', ${t.otherAmount}, 'AED', 'reimbursement_claim', '${t.other.claim_id}', false, '${hr.userId}'); set session_replication_role = origin`);
+      const send = () => db.seed(`update payroll_export_runs set status = 'submitted' where id = '${runId}'`); // whichever path moves the run forward
+      await expect(send()).rejects.toThrow(/final settlement covers/);
+      const report = async (status: string) => JSON.stringify((await value<Row>(finance, "rpt_report('reimbursements', $1, $2, $3::jsonb, 'screen', 200, 0)", [today, today, JSON.stringify({ status })])));
+      await again(runId); // generating again leaves the covered claim out, once and for all
+      expect(await lines(t.other.claim_id)).toEqual([]);
+      expect(await report("in_final_settlement")).toContain("Included in final settlement");
+      expect(await report("in_final_settlement")).toContain('"group":"included in final settlement"');
+      await reopen(approved.id);
+      expect(await report("settlement_unconfirmed")).toContain("Held: Finance needs to confirm payment");
+      expect(await report("settlement_unconfirmed")).toContain('"group":"held, Finance needs to confirm payment"');
+      // an approval from an earlier employment period keeps its claims out of the next period's settlement
+      await answer(finance, approved.id, t.x.claim_id, "unpaid", "Nothing left the account");
+      const second = await approveSettlement(t.who.employeeId);
+      expect(ids(second.figures.claims.approved_not_on_run)).toEqual([t.x.claim_id]);
+      await db.seed(`set session_replication_role = replica; update final_settlement_statements set period_start = period_start - 400 where id = '${second.id}'; set session_replication_role = origin`);
+      const now = await view(t.who.employeeId);
+      expect(now.live.figures.claims.payable_amount).toBe(0);
+      expect(now.live.inputs.claims.find((c: Row) => c.id === t.x.claim_id)).toMatchObject({ hold: "other_settlement" });
+    });
+
+    it("a released claim taken by payroll and a replacement settlement at the same moment is owed by one of them", async () => {
+      for (const first of ["approval", "payroll"] as const) {
+        const t = await leaving(first === "approval" ? "REF-84" : "REF-85");
+        const approved = await approveSettlement(t.who.employeeId);
+        await reopen(approved.id);
+        await answer(finance, approved.id, t.other.claim_id, "unpaid", "Nothing left the account");
+        const saved = await save(t.who.employeeId);
+        await value(finance, "final_settlement_finance_check($1, $2)", [saved.id, "Checked pay and claims."]);
+        const runId = randomUUID();
+        period += 1;
+        await run(hr, "insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, $4, $5)", [runId, COMPANY_AE, ...month(period), hr.userId]);
+        const approve = (q: Query) => q("select final_settlement_approve($1)", [saved.id]);
+        const generate = (q: Query) => q("select count(*) from generate_payroll_export_lines($1)", [runId]);
+        let go!: () => void; const gate = new Promise<void>((r) => { go = r; });
+        let holding!: () => void; const isHolding = new Promise<void>((r) => { holding = r; });
+        const a = db.asUserCommit((first === "approval" ? cto : hr).userId, async (q) => { await (first === "approval" ? approve : generate)(q as Query); holding(); await gate; });
+        await isHolding;
+        const b = db.asUserCommit((first === "approval" ? hr : cto).userId, async (q) => { await (first === "approval" ? generate : approve)(q as Query); }).then(() => null, (e: Error) => e.message);
+        await new Promise((r) => setTimeout(r, 400));
+        go();
+        await a;
+        await b;
+        const owed = (await state(t.other.claim_id)) === "in_final_settlement" ? 1 : 0;
+        expect([owed, (await lines(t.other.claim_id)).length]).toEqual(first === "approval" ? [1, 0] : [0, 1]);
+      }
     });
 
     it("payroll taken while a settlement is unapproved: the older figures cannot be approved afterwards", async () => {
@@ -789,7 +974,7 @@ describe("row 131: a Finance employee's own expense", () => {
         await value(finance, "final_settlement_finance_check($1, $2)", [saved.id, "Checked pay and claims."]);
         const runId = randomUUID();
         period += 1;
-        await run(hr, "insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, 2034, $4)", [runId, COMPANY_AE, period, hr.userId]);
+        await run(hr, "insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, $4, $5)", [runId, COMPANY_AE, ...month(period), hr.userId]);
         const approve = (q: Query) => q("select final_settlement_approve($1)", [saved.id]);
         const generate = (q: Query) => q("select count(*) from generate_payroll_export_lines($1)", [runId]);
         let open!: () => void; const gate = new Promise<void>((r) => { open = r; });

@@ -560,6 +560,8 @@ Letters: companies come from roles; the template must belong to the employee's c
 | 5 | CEO or CTO (a third person) **Approve as liability** | `final_settlement_approve` | Refused while anything is withheld or unresolved. Records the approval only; **no payment is recorded anywhere** |
 | 6 | The record changes afterwards, or **Reopen review** | fingerprint comparison; `final_settlement_reopen` | The version is marked out of date or reopened; saving makes a new version; earlier ones are kept |
 
+**Reimbursements and the statement (row 131, draft, not installed).** Each claim has one payable route. While a version that included it is approved: **Included in final settlement**; payroll, direct payment, a recorded payment and any other settlement refuse or pass over it (`_claim_settlement_state`, `expense_reserved_payment_guard`, `_fs_run_guard`). Once such a version is reopened (either path): **Finance needs to confirm payment**; the Compensation tab asks **Have these reimbursements already been paid?** and eligible Finance gets one For me task per person. Paid: excluded for good. Unpaid: payroll or a new version takes it once. Unsure: held. A payment or sent line already on record, or a changed amount, keeps it held for reconciliation (`_fs_conflict`).
+
 Not on the statement (worked out by Finance outside OS): final salary, notice pay, other deductions. Poland after a second exit, and approved leave booked after the last day, stay withheld or unreversed (open items in `05`).
 
 ### B1.11 Scheduled work (section 5 is unchanged)

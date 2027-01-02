@@ -1,4 +1,4 @@
--- Approvals and alerts (rows 128 to 131). READ ONLY. Run immediately before and after applying: rows 1 to 19 must be identical. Counts and fingerprints only; no personal data.
+-- Approvals and alerts (rows 128 to 131). READ ONLY. Run immediately before and after applying: rows 1 to 20 must be identical. Counts and fingerprints only; no personal data.
 select 1 as row_no, 'leave ledger' as item, count(*)::text || ' ' || coalesce(md5(string_agg(md5(t::text), '' order by md5(t::text))), '-') as fingerprint from public.leave_ledger t
 union all select 2 as row_no, 'recovery ledger' as item, count(*)::text || ' ' || coalesce(md5(string_agg(md5(t::text), '' order by md5(t::text))), '-') as fingerprint from public.comp_day_ledger t
 union all select 3 as row_no, 'leave requests' as item, count(*)::text || ' ' || coalesce(md5(string_agg(md5(t::text), '' order by md5(t::text))), '-') as fingerprint from public.leave_requests t
@@ -14,6 +14,7 @@ union all select 12 as row_no, 'reimbursement claims' as item, count(*)::text ||
 union all select 13 as row_no, 'expense items' as item, count(*)::text || ' ' || coalesce(md5(string_agg(md5(t::text), '' order by md5(t::text))), '-') as fingerprint from public.expense_items t
 union all select 14 as row_no, 'expense payments' as item, count(*)::text || ' ' || coalesce(md5(string_agg(md5(t::text), '' order by md5(t::text))), '-') as fingerprint from public.expense_payments t
 union all select 15 as row_no, 'expense history' as item, count(*)::text || ' ' || coalesce(md5(string_agg(md5(t::text), '' order by md5(t::text))), '-') as fingerprint from public.expense_events t
+union all select 20, 'final settlement versions', count(*)::text || ' ' || coalesce(md5(string_agg(md5(t::text), '' order by md5(t::text))), '-') from public.final_settlement_statements t
 union all select 16, 'people: employment, title and manager', count(*)::text || ' ' || coalesce(md5(string_agg(concat_ws('|', id, employment_status, hire_date, termination_date, job_title, manager_id), ',' order by id)), '-') from public.employees
 union all select 17, 'role grants', count(*)::text || ' ' || coalesce(md5(string_agg(concat_ws('|', id, user_id, role, company_id, revoked_at), ',' order by id)), '-') from public.user_roles
 union all select 18, 'working-time alerts (identity)', count(*)::text || ' ' || coalesce(md5(string_agg(concat_ws('|', id, employee_id, company_id, period_id, alert_type, triggered_at), ',' order by id)), '-') from public.recovery_alerts

@@ -18,7 +18,9 @@ vi.mock("@/lib/actions/employees");
 vi.mock("@/lib/actions/finalSettlement");
 
 let rpc: FakeResult = failing();
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => fakeSupabase({}, { final_settlement_view: () => rpc }) }));
+const none = () => row({ open: [], answered: [] });
+let checks: () => FakeResult = none;
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => fakeSupabase({}, { final_settlement_view: () => rpc, final_settlement_payment_checks: () => checks() }) }));
 
 async function settle(node: unknown): Promise<unknown> {
   if (Array.isArray(node)) return Promise.all(node.map(settle));
@@ -275,6 +277,50 @@ describe("Final settlement: the reviewed statement", () => {
     // A rehired person with no record for this exit: HR's confirmation is the review route.
     const rehired = text(await render(view({ unresolved: blocked, figures: { total: null, can_be_final: false }, inputs: { ...base, leave: { balance_days: 61, poland: { recorded: false, termination_date: null, excess_requiring_review_days: 0, excess_reviewed: false, ready: false, review: "rehired_no_record", rehired: true, earlier_records: 1 } } } }), "PL"));
     expect(rehired).toContain("Confirming does not post any leave amount itself");
+  });
+});
+
+describe("reimbursements of a reopened version", () => {
+  beforeEach(() => { checks = none; });
+  const ask = (over: Record<string, unknown> = {}) => ({ claim_id: "c1", statement_id: "s1", version_no: 1, claim_date: "2026-11-02", amount: 500, currency: "AED", last_answer: null, last_note: null, last_by: null, last_at: null,
+    can_answer: true, reopened_by_you: false, finance_names: "Fin Second", unpaid_blocked: null, ...over });
+  const withOpen = (open: unknown[]) => { checks = () => row({ open, answered: [] }); };
+
+  it("independent Finance is asked claim by claim, with yes, no and unsure", async () => {
+    withOpen([ask(), ask({ claim_id: "c2", amount: 40, currency: "USD", unpaid_blocked: "A payment or a sent payroll line is already on record for this claim, so it stays held for reconciliation." })]);
+    const html = await render(view({ viewer: { is_hr: false, is_finance: true } }));
+    const shown = text(html);
+    expect(shown).toContain("Have these reimbursements already been paid?");
+    expect(shown).toContain(`${money(500, "AED")} and ${money(40, "USD")} is held`);
+    expect(shown).toContain("Yes, paid");
+    expect(shown).toContain("No, unpaid");
+    expect(shown).toContain("Unsure");
+    expect(html.match(/data-testid="settlement-payment-form"/g)).toHaveLength(2);
+    expect(html.match(/value="unpaid"[^>]*disabled|disabled[^>]*value="unpaid"/g)).toHaveLength(1);
+  });
+
+  it("anyone else sees it held and who answers, or how to get someone who can; HR is given no way to decide", async () => {
+    withOpen([ask({ can_answer: false })]);
+    let shown = text(await render(view()));
+    expect(shown).toContain("Finance needs to confirm payment. Who can answer: Fin Second.");
+    expect(shown).not.toContain("Yes, paid");
+    withOpen([ask({ can_answer: false, finance_names: null, reopened_by_you: true })]);
+    expect(text(await render(view()))).not.toContain("another Finance person"); // HR is not Finance
+    shown = text(await render(view({ viewer: { is_hr: true, is_finance: true } })));
+    expect(shown).toContain("You reopened the version, so another Finance person answers.");
+    expect(shown).toContain("A System Administrator gives the Finance role for this company to another person.");
+  });
+
+  it("nothing extra without affected claims, and a failed read says it could not load", async () => {
+    expect(await render(view())).not.toContain("settlement-payment");
+    checks = () => failing();
+    expect(text(await render(view()))).toContain("whether reimbursements await a payment answer");
+  });
+
+  it("a held claim is listed apart from what is available to pay", async () => {
+    const shown = text(await render(view({ figures: { claims: { payable_amount: 0, approved_not_on_run: [], included_not_sent: [], sent: [], unresolved: [], held: [{ ...claim("c1", 500, null), hold: "unconfirmed" }] } } })));
+    expect(shown).toContain(`Not added: ${money(500, "AED")} paid or included elsewhere, or waiting for Finance`);
+    expect(shown).toContain("Finance needs to confirm payment");
   });
 });
 

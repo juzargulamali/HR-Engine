@@ -232,15 +232,99 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 revoke all on function public._expense_route(uuid) from public, anon, authenticated;
 
--- A reversed expense on the payroll route that an approved final settlement already owes: ordinary payroll does not owe it again.
--- Reopening the settlement gives it back to payroll.
-create or replace function public._expense_in_settlement(p_claim uuid) returns boolean
+-- ---------------------------------------------------------------------------
+-- Final settlement and reimbursements: one payable obligation for each claim, ordinary or reversed, old or new.
+-- A version that was approved lists the claims inside its payable figure (approved_not_on_run). While it is approved it owes them. Reopening it
+-- is not evidence of anything, so they are held until Finance says whether each was paid. Everything is read from the saved versions and from
+-- these append-only answers, so older approved and reopened versions are covered without rewriting anything.
+create table if not exists public.final_settlement_claim_answers (
+  id            uuid primary key default gen_random_uuid(),
+  seq           bigint generated always as identity,
+  statement_id  uuid not null references public.final_settlement_statements(id),
+  claim_id      uuid not null references public.reimbursement_claims(id),
+  answer        text not null check (answer in ('paid', 'unpaid', 'unsure')),
+  note          text,
+  amount        numeric(14,3) not null,
+  currency      text not null,
+  decided_by    uuid not null references auth.users(id),
+  decided_at    timestamptz not null default now()
+);
+create index if not exists idx_fs_claim_answers_claim on public.final_settlement_claim_answers (claim_id, seq desc);
+alter table public.final_settlement_claim_answers enable row level security;
+revoke all on table public.final_settlement_claim_answers from public, anon, authenticated;
+
+create or replace function public._fs_answers_guard() returns trigger language plpgsql set search_path = public, pg_temp as $$
+begin
+  raise exception 'A payment answer is never changed or deleted: record a new one.';
+end $$;
+revoke all on function public._fs_answers_guard() from public, anon, authenticated;
+drop trigger if exists fs_claim_answers_guard on public.final_settlement_claim_answers;
+create trigger fs_claim_answers_guard before update or delete on public.final_settlement_claim_answers for each row execute function public._fs_answers_guard();
+drop trigger if exists audit_final_settlement_claim_answers on public.final_settlement_claim_answers;
+create trigger audit_final_settlement_claim_answers after insert on public.final_settlement_claim_answers for each row execute function public.write_audit_log();
+
+-- The versions that were approved with this claim inside their payable figure.
+create or replace function public._fs_listings(p_claim uuid) returns setof public.final_settlement_statements
 language sql stable security definer set search_path = public, pg_temp as $$
-  select public._expense_route(p_claim) = 'payroll' and exists (
-    select 1 from public.expense_items i join public.final_settlement_statements s on s.employee_id = i.employee_id
-     where i.claim_id = p_claim and s.status = 'approved' and s.figures -> 'claims' -> 'approved_not_on_run' @> jsonb_build_array(jsonb_build_object('id', p_claim)))
+  select s.* from public.reimbursement_claims c join public.final_settlement_statements s on s.employee_id = c.employee_id
+   where c.id = p_claim and s.approved_at is not null and s.figures -> 'claims' -> 'approved_not_on_run' @> jsonb_build_array(jsonb_build_object('id', p_claim))
 $$;
-revoke all on function public._expense_in_settlement(uuid) from public, anon, authenticated;
+revoke all on function public._fs_listings(uuid) from public, anon, authenticated;
+
+create or replace function public._fs_answer(p_statement uuid, p_claim uuid) returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select a.answer from public.final_settlement_claim_answers a where a.statement_id = p_statement and a.claim_id = p_claim order by a.seq desc limit 1
+$$;
+revoke all on function public._fs_answer(uuid, uuid) from public, anon, authenticated;
+
+create or replace function public._claim_settlement_state(p_claim uuid) returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select case
+    when exists (select 1 from public.final_settlement_claim_answers a where a.claim_id = p_claim and a.answer = 'paid') then 'settlement_paid'
+    when exists (select 1 from public._fs_listings(p_claim) l where l.status = 'reopened' and public._fs_answer(l.id, p_claim) is distinct from 'unpaid') then 'settlement_unconfirmed'
+    when exists (select 1 from public._fs_listings(p_claim) l where l.status = 'approved') then 'in_final_settlement'
+  end
+$$;
+revoke all on function public._claim_settlement_state(uuid) from public, anon, authenticated;
+
+-- The settlement's own lock, taken by everything that could pay a leaver's claim, so an approval or answer in progress is finished first.
+create or replace function public._fs_lock(p_claim uuid) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_employee uuid;
+begin
+  select e.id into v_employee from public.reimbursement_claims c join public.employees e on e.id = c.employee_id
+   where c.id = p_claim and (e.employment_status = 'terminated' or exists (select 1 from public.final_settlement_statements s where s.employee_id = e.id));
+  if v_employee is not null then perform pg_advisory_xact_lock(hashtext('final_settlement:' || v_employee::text)); end if;
+end $$;
+revoke all on function public._fs_lock(uuid) from public, anon, authenticated;
+
+create or replace function public._fs_state_message(p_state text) returns text language sql immutable set search_path = public, pg_temp as $$
+  select case p_state
+    when 'in_final_settlement' then 'This reimbursement is included in an approved final settlement, so it is not paid another way. Nothing was changed.'
+    when 'settlement_paid' then 'Finance confirmed this reimbursement was paid with the final settlement. Nothing was changed.'
+    else 'Finance needs to confirm whether this reimbursement was paid with the final settlement. Nothing was changed.' end
+$$;
+revoke all on function public._fs_state_message(text) from public, anon, authenticated;
+
+-- Marks, in what a new settlement version is worked out from, the claims it must not add. The approved version of this employment period keeps
+-- its own claims unmarked, so approving it does not make it out of date. The key is added only where it applies: other fingerprints are unchanged.
+create or replace function public._fss_mark_claims(p_employee uuid, p_claims jsonb) returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare c jsonb; v_out jsonb := '[]'::jsonb; v_state text; v_hold text;
+begin
+  for c in select * from jsonb_array_elements(coalesce(p_claims, '[]'::jsonb)) loop
+    v_hold := null;
+    if c ->> 'status' = 'approved' and jsonb_typeof(c -> 'run') is distinct from 'object' then
+      v_state := public._claim_settlement_state((c ->> 'id')::uuid);
+      v_hold := case v_state when 'settlement_paid' then 'paid' when 'settlement_unconfirmed' then 'unconfirmed'
+        when 'in_final_settlement' then case when not exists (select 1 from public._fs_listings((c ->> 'id')::uuid) l
+          where l.status = 'approved' and l.period_start = public.fss_period_start(p_employee)) then 'other_settlement' end end;
+    end if;
+    v_out := v_out || jsonb_build_array(case when v_hold is null then c else c || jsonb_build_object('hold', v_hold) end);
+  end loop;
+  return v_out;
+end $$;
+revoke all on function public._fss_mark_claims(uuid, jsonb) from public, anon, authenticated;
 
 create or replace function public.expense_direct_reserve(p_claim uuid) returns uuid
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -583,46 +667,73 @@ begin
 end;
 $$;
 
--- A held expense reaches no payroll run and no other direct payment, and is not reopened underneath the hold.
+-- A held expense reaches no payroll run and no other direct payment, and is not reopened underneath the hold. The same guard keeps a claim
+-- that a final settlement owes, or may already have paid, from being paid a second way.
 create or replace function public.expense_reserved_payment_guard() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_claim uuid; v_state text;
 begin
   if tg_table_name = 'expense_items' then
     if public._expense_held(old.claim_id) then raise exception 'This expense is held for a payment that is not settled. Nothing was changed.' using errcode = '23514', hint = 'direct_reserved'; end if;
+    v_state := public._claim_settlement_state(old.claim_id);
+    if v_state is not null then raise exception '%', public._fs_state_message(v_state) using errcode = '23514', hint = v_state; end if;
     return new;
   end if;
-  if tg_table_name = 'expense_payments' then
-    perform 1 from public.reimbursement_claims where id = new.claim_id for update;
-    if public._expense_held(new.claim_id) and coalesce(current_setting('expense.direct_confirm', true), '') <> new.claim_id::text then
-      raise exception 'This expense is held for a payment that is not settled. Nothing was recorded.' using errcode = '23514', hint = 'direct_reserved';
-    end if;
-    if public._expense_route(new.claim_id) = 'payroll' then
-      raise exception 'Finance chose payroll after the bank reversal, so this is paid through payroll. Nothing was recorded.' using errcode = '23514', hint = 'route_payroll';
-    end if;
-    return new;
+  if tg_table_name = 'payroll_export_lines' then
+    if new.source_reference_type is distinct from 'reimbursement_claim' then return new; end if;
+    v_claim := new.source_reference_id;
+  else
+    v_claim := new.claim_id;
   end if;
-  if new.source_reference_type is distinct from 'reimbursement_claim' then return new; end if;
-  -- the claim row is locked first, so a reservation made at the same moment is either seen here or sees this line
-  perform 1 from public.reimbursement_claims where id = new.source_reference_id for update;
-  if public._expense_route(new.source_reference_id) = 'payroll' then
-    -- the settlement's own lock: an approval in progress is finished first, and a later one sees this line
-    perform pg_advisory_xact_lock(hashtext('final_settlement:' || i.employee_id::text)) from public.expense_items i where i.claim_id = new.source_reference_id;
-    if public._expense_in_settlement(new.source_reference_id) then
-      if new.is_manual then raise exception 'This expense is in an approved final settlement, so payroll does not pay it again.' using errcode = '23514', hint = 'in_settlement'; end if;
+  -- the claim row is locked first, so a reservation made at the same moment is either seen here or sees this one
+  perform 1 from public.reimbursement_claims where id = v_claim for update;
+  perform public._fs_lock(v_claim);
+  v_state := public._claim_settlement_state(v_claim);
+  if tg_table_name = 'payroll_export_lines' then
+    if v_state is not null then
+      if new.is_manual or tg_op = 'UPDATE' then raise exception '%', public._fs_state_message(v_state) using errcode = '23514', hint = v_state; end if;
       return null;
     end if;
+    if not public._expense_held(v_claim) then return new; end if;
+    if new.is_manual then raise exception 'This expense is held for a payment that is not settled.' using errcode = '23514', hint = 'direct_reserved'; end if;
+    return null;
   end if;
-  if not public._expense_held(new.source_reference_id) then return new; end if;
-  if new.is_manual then raise exception 'This expense is held for a payment that is not settled.' using errcode = '23514', hint = 'direct_reserved'; end if;
-  return null;
+  if v_state is not null then raise exception '%', public._fs_state_message(v_state) using errcode = '23514', hint = v_state; end if;
+  if tg_table_name = 'expense_payments' then
+    if public._expense_held(v_claim) and coalesce(current_setting('expense.direct_confirm', true), '') <> v_claim::text then
+      raise exception 'This expense is held for a payment that is not settled. Nothing was recorded.' using errcode = '23514', hint = 'direct_reserved';
+    end if;
+    if public._expense_route(v_claim) = 'payroll' then
+      raise exception 'Finance chose payroll after the bank reversal, so this is paid through payroll. Nothing was recorded.' using errcode = '23514', hint = 'route_payroll';
+    end if;
+  end if;
+  return new;
 end $$;
 revoke all on function public.expense_reserved_payment_guard() from public, anon, authenticated;
 drop trigger if exists expense_reserved_payment_guard on public.expense_payments;
 create trigger expense_reserved_payment_guard before insert on public.expense_payments for each row execute function public.expense_reserved_payment_guard();
 drop trigger if exists expense_a_reserved_payroll_guard on public.payroll_export_lines;
-create trigger expense_a_reserved_payroll_guard before insert on public.payroll_export_lines for each row execute function public.expense_reserved_payment_guard();
+create trigger expense_a_reserved_payroll_guard before insert or update of source_reference_id, source_reference_type on public.payroll_export_lines
+  for each row execute function public.expense_reserved_payment_guard();
+drop trigger if exists expense_direct_reservation_settlement_guard on public.expense_direct_reservations;
+create trigger expense_direct_reservation_settlement_guard before insert on public.expense_direct_reservations for each row execute function public.expense_reserved_payment_guard();
 drop trigger if exists expense_held_stage_guard on public.expense_items;
 create trigger expense_held_stage_guard before update of stage on public.expense_items for each row when (old.stage = 'cleared' and new.stage is distinct from 'cleared')
   execute function public.expense_reserved_payment_guard();
+
+-- A run prepared before this rule may already hold a line for a claim a settlement covers. It is left as it is, and not sent forward until
+-- Finance settles it on the person's Compensation tab: nothing is deleted or rewritten.
+create or replace function public._fs_run_guard() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if old.sent_at is null and (new.sent_at is not null or (new.status is distinct from old.status and new.status::text in ('submitted', 'pending_approval', 'approved')))
+     and exists (select 1 from public.payroll_export_lines l where l.run_id = new.id and l.source_reference_type = 'reimbursement_claim'
+                   and public._claim_settlement_state(l.source_reference_id) is not null) then
+    raise exception 'This run has a reimbursement that a final settlement covers or that Finance still has to confirm. Generate the run again to leave it out (a line added by hand is removed first), or Finance records on the person''s Compensation tab that it was not paid. Nothing was changed.' using errcode = '23514', hint = 'settlement_conflict';
+  end if;
+  return new;
+end $$;
+revoke all on function public._fs_run_guard() from public, anon, authenticated;
+drop trigger if exists fs_settlement_run_guard on public.payroll_export_runs;
+create trigger fs_settlement_run_guard before update of status, sent_at on public.payroll_export_runs for each row execute function public._fs_run_guard();
 
 -- The settlement and report readers already leave out anything not owed through payroll; a held claim is reported as held.
 create or replace function public.claim_not_owed_reason(p_claim uuid) returns text language sql stable security definer set search_path = public, pg_temp as $$
@@ -710,7 +821,7 @@ begin
             'reason', x.reversal_reason, 'prepared_by', public.hr_person_name(x.prepared_by), 'partial', x.reversal_amount < x.total_amount) end,
         'can_clear', x.stage <> 'cleared',
         'can_reserve', x.stage = 'cleared' and x.mine and x.held is null and x.payment_id is null and x.live is not null and public._expense_claimant_finance(x.claim_id)
-             and public._expense_route(x.claim_id) is distinct from 'payroll',
+             and public._expense_route(x.claim_id) is distinct from 'payroll' and public._claim_settlement_state(x.claim_id) is null,
         'can_proof', x.mine and x.held is not null and x.live is not distinct from x.clearance_id and public._expense_claimant_finance(x.claim_id),
         'can_release', x.mine and x.held = 'reserved' and x.doubt_at is null and public._expense_claimant_finance(x.claim_id)
              and not exists (select 1 from public.expense_payment_reversals q where q.claim_id = x.claim_id and q.route = 'direct' and q.routed_at = x.reserved_at),
@@ -723,7 +834,7 @@ begin
         'can_review_reversal', x.reversal_status in ('reported', 'held_for_review') and x.fin and not x.mine and x.prepared_by is distinct from auth.uid(),
         'can_route', x.reversal_status = 'confirmed' and x.fin and not x.mine,
         'can_route_direct', x.live is not null and public._expense_claimant_finance(x.claim_id),
-        'in_settlement', public._expense_in_settlement(x.claim_id)
+        'settlement', public._claim_settlement_state(x.claim_id)
       ) order by x.claim_id)
       from x
      where (x.stage <> 'cleared' or x.mine or x.founder = auth.uid() or x.fin)
@@ -780,8 +891,10 @@ begin
       v_next := 'This is outside the approved budget: an authorised approver decides the exception. It stays pending until then.';
       if v_people is null then v_blocker := 'No independent authorised approver is set up for this company.'; end if;
     when 'cleared' then
-      v_next := case coalesce(public.claim_not_owed_reason(p_claim), case when public._expense_in_settlement(p_claim) then 'in_settlement' end)
-        when 'in_settlement' then 'In the approved final settlement, so payroll does not add it. Payment is not tracked here.'
+      v_next := case coalesce(public._claim_settlement_state(p_claim), public.claim_not_owed_reason(p_claim))
+        when 'in_final_settlement' then 'Included in final settlement, so payroll does not add it. Payment is not tracked here.'
+        when 'settlement_paid' then 'Finance confirmed it was paid with the final settlement.'
+        when 'settlement_unconfirmed' then 'Held: Finance needs to confirm payment. Nothing is paid meanwhile.'
         when 'paid_directly' then 'Reimbursed directly.'
         when 'company_card' then 'Paid by company card: nothing is owed to the claimant.'
         when 'company_bill' then 'Billed to the company: nothing is owed to the claimant. Paying the supplier is not tracked here.'
@@ -931,3 +1044,193 @@ begin
   end if;
 end
 $report$;
+
+-- ---------------------------------------------------------------------------
+-- Independent Finance answers "Have these reimbursements already been paid?" for claims of a reopened settlement. Never the person owed, never
+-- the person whose reopening released them. Paid and unpaid are final; unsure keeps the hold and can be finished later.
+create or replace function public._fs_finance(p_employee uuid, p_reopeners uuid[]) returns setof uuid
+language sql stable security definer set search_path = public, pg_temp as $$
+  select distinct r.user_id from public.employees e join public.user_roles r on r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = e.company_id)
+   where e.id = p_employee and r.user_id is distinct from e.user_id and not (r.user_id = any (coalesce(p_reopeners, '{}'))) and public.expense_is_finance(r.user_id, e.company_id)
+$$;
+revoke all on function public._fs_finance(uuid, uuid[]) from public, anon, authenticated;
+
+-- What stands against releasing a claim as unpaid: a payment already on record, or a claim that no longer matches the version that listed it.
+create or replace function public._fs_conflict(p_claim uuid) returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select case
+    when exists (select 1 from public.expense_payments p where p.claim_id = p_claim and p.reversed_at is null)
+      or exists (select 1 from public.payroll_export_lines l join public.payroll_export_runs r on r.id = l.run_id
+                  where l.source_reference_type = 'reimbursement_claim' and l.source_reference_id = p_claim and r.sent_at is not null)
+      then 'A payment or a sent payroll line is already on record for this claim, so it stays held for reconciliation.'
+    when exists (select 1 from public.reimbursement_claims c join public._fs_listings(p_claim) l on true,
+                   jsonb_array_elements(l.figures -> 'claims' -> 'approved_not_on_run') x
+                  where c.id = p_claim and x ->> 'id' = p_claim::text and ((x ->> 'amount')::numeric is distinct from c.total_amount or x ->> 'currency' is distinct from c.currency))
+      then 'The claim no longer matches the amount the settlement listed, so it stays held for reconciliation.'
+  end
+$$;
+revoke all on function public._fs_conflict(uuid) from public, anon, authenticated;
+
+create or replace function public.final_settlement_payment_answer(p_statement_id uuid, p_claim_id uuid, p_answer text, p_note text default null) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  s public.final_settlement_statements%rowtype; c public.reimbursement_claims%rowtype; e public.employees%rowtype;
+  v_note text := nullif(btrim(coalesce(p_note, '')), ''); v_mine text; v_reopeners uuid[];
+begin
+  if auth.uid() is null or not public.pay_session_active() then raise exception 'Sign in again.' using errcode = '42501'; end if;
+  select * into s from public.final_settlement_statements where id = p_statement_id;
+  select * into c from public.reimbursement_claims where id = p_claim_id;
+  select * into e from public.employees where id = s.employee_id;
+  if s.id is null or c.id is null or c.employee_id is distinct from s.employee_id or e.user_id is not distinct from auth.uid()
+     or not public.has_role('finance', e.company_id, e.country_code) then
+    raise exception 'Only Finance of this company, other than the person owed, answers this.' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public._fs_listings(p_claim_id) l where l.id = p_statement_id) then
+    raise exception 'This claim is not part of that settlement. Reload the page.' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('final_settlement:' || s.employee_id::text));
+  select * into s from public.final_settlement_statements where id = p_statement_id;
+  select a.answer into v_mine from public.final_settlement_claim_answers a where a.statement_id = p_statement_id and a.claim_id = p_claim_id and a.decided_by = auth.uid() order by a.seq desc limit 1;
+  if v_mine = p_answer and p_answer in ('paid', 'unpaid') and public._fs_answer(p_statement_id, p_claim_id) = p_answer then return p_answer; end if;
+  if s.status <> 'reopened' then raise exception 'That settlement version is not reopened, so there is nothing to answer. Reload the page.' using errcode = 'P0001'; end if;
+  if public._claim_settlement_state(p_claim_id) is distinct from 'settlement_unconfirmed' or public._fs_answer(p_statement_id, p_claim_id) in ('paid', 'unpaid') then
+    raise exception 'This was already answered. Reload the page.' using errcode = 'P0001';
+  end if;
+  select array_agg(l.reopened_by) into v_reopeners from public._fs_listings(p_claim_id) l where l.status = 'reopened' and public._fs_answer(l.id, p_claim_id) is distinct from 'unpaid';
+  if auth.uid() = any (v_reopeners) then raise exception 'You reopened this settlement, so another Finance person confirms the payment.' using errcode = '42501'; end if;
+  if p_answer is null or p_answer not in ('paid', 'unpaid', 'unsure') then raise exception 'Choose yes, no or unsure.' using errcode = '22023'; end if;
+  if p_answer <> 'unsure' and char_length(coalesce(v_note, '')) < 10 then raise exception 'Say what you checked, or give the reference (at least 10 characters).' using errcode = '22023'; end if;
+  if p_answer = 'unpaid' and public._fs_conflict(p_claim_id) is not null then raise exception '%', public._fs_conflict(p_claim_id) using errcode = 'P0001', hint = 'reconcile_first'; end if;
+  insert into public.final_settlement_claim_answers (statement_id, claim_id, answer, note, amount, currency, decided_by)
+    select l.id, c.id, p_answer, left(v_note, 500), c.total_amount, c.currency, auth.uid() from public._fs_listings(p_claim_id) l
+     where l.status = 'reopened' and public._fs_answer(l.id, p_claim_id) is distinct from 'unpaid'
+     order by l.version_no;
+  perform public._exp_log(p_claim_id, 'final settlement payment: ' || p_answer, v_note);
+  return p_answer;
+end $$;
+revoke all on function public.final_settlement_payment_answer(uuid, uuid, text, text) from public, anon;
+grant execute on function public.final_settlement_payment_answer(uuid, uuid, text, text) to authenticated;
+
+-- The open questions and the answers given, for HR, Finance and the executives of the company, never the person owed.
+create or replace function public.final_settlement_payment_checks(p_employee_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_viewer jsonb := public.fss_viewer(p_employee_id); e public.employees%rowtype;
+begin
+  if v_viewer is null or (v_viewer ->> 'is_subject')::boolean then
+    raise exception 'This settlement statement was not found, or you are not permitted to open it.' using errcode = '42501';
+  end if;
+  select * into e from public.employees where id = p_employee_id;
+  return jsonb_build_object(
+    'open', coalesce((
+      select jsonb_agg(jsonb_build_object(
+          'claim_id', c.id, 'statement_id', l.id, 'version_no', l.version_no, 'claim_date', c.claim_date, 'amount', c.total_amount, 'currency', c.currency,
+          'last_answer', a.answer, 'last_note', a.note, 'last_by', public.hr_person_name(a.decided_by), 'last_at', a.decided_at,
+          'can_answer', coalesce(auth.uid() in (select public._fs_finance(p_employee_id, o.reopeners)), false) and public.has_role('finance', e.company_id, e.country_code),
+          'reopened_by_you', coalesce(auth.uid() = any (o.reopeners), false),
+          'finance_names', public._hr_names(array(select public._fs_finance(p_employee_id, o.reopeners))),
+          'unpaid_blocked', public._fs_conflict(c.id)) order by c.claim_date, c.id)
+        from public.reimbursement_claims c
+        cross join lateral (select x.id, x.version_no from public._fs_listings(c.id) x where x.status = 'reopened' and public._fs_answer(x.id, c.id) is distinct from 'unpaid' order by x.version_no desc limit 1) l
+        cross join lateral (select array_agg(x.reopened_by) as reopeners from public._fs_listings(c.id) x where x.status = 'reopened' and public._fs_answer(x.id, c.id) is distinct from 'unpaid') o
+        left join lateral (select y.answer, y.note, y.decided_by, y.decided_at from public.final_settlement_claim_answers y where y.claim_id = c.id order by y.seq desc limit 1) a on true
+       where c.employee_id = p_employee_id and public._claim_settlement_state(c.id) = 'settlement_unconfirmed'), '[]'::jsonb),
+    'answered', coalesce((
+      select jsonb_agg(jsonb_build_object('claim_id', a.claim_id, 'version_no', s.version_no, 'answer', a.answer, 'note', a.note, 'amount', a.amount, 'currency', a.currency,
+          'by', public.hr_person_name(a.decided_by), 'at', a.decided_at) order by a.seq)
+        from public.final_settlement_claim_answers a join public.final_settlement_statements s on s.id = a.statement_id
+       where s.employee_id = p_employee_id and a.answer <> 'unsure'), '[]'::jsonb));
+end $$;
+revoke all on function public.final_settlement_payment_checks(uuid) from public, anon;
+grant execute on function public.final_settlement_payment_checks(uuid) to authenticated;
+
+-- One task for each person whose claims this caller can answer.
+create or replace function public.final_settlement_payment_tasks() returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if auth.uid() is null or not public.pay_session_active() then raise exception 'Sign in again.' using errcode = '42501'; end if;
+  return coalesce((
+    with held as (
+      select c.employee_id, c.id, array_agg(x.reopened_by) as reopeners
+        from public.final_settlement_statements x
+        cross join lateral jsonb_array_elements(x.figures -> 'claims' -> 'approved_not_on_run') j
+        join public.reimbursement_claims c on c.id = (j ->> 'id')::uuid
+       where x.status = 'reopened' and x.approved_at is not null and public._claim_settlement_state(c.id) = 'settlement_unconfirmed'
+       group by c.employee_id, c.id
+    )
+    select jsonb_agg(jsonb_build_object('employee_id', t.employee_id, 'employee_name', btrim(e.first_name || ' ' || e.last_name), 'claims', t.n) order by e.first_name, e.last_name)
+      from (select h.employee_id, count(*) as n from held h where auth.uid() in (select public._fs_finance(h.employee_id, h.reopeners)) group by h.employee_id) t
+      join public.employees e on e.id = t.employee_id
+     where public.has_role('finance', e.company_id, e.country_code)), '[]'::jsonb);
+end $$;
+revoke all on function public.final_settlement_payment_tasks() from public, anon;
+grant execute on function public.final_settlement_payment_tasks() to authenticated;
+
+-- What a new settlement version is worked out from, and how: a held claim is listed and never added.
+create or replace function public.fss_evaluate(p_inputs jsonb)
+returns jsonb
+language plpgsql
+immutable
+set search_path = public
+as $$
+declare
+  v_held jsonb; v_rest jsonb; v jsonb; v_open int; v_unconfirmed int;
+begin
+  select coalesce(jsonb_agg(c) filter (where c ? 'hold'), '[]'::jsonb), coalesce(jsonb_agg(c) filter (where not c ? 'hold'), '[]'::jsonb)
+    into v_held, v_rest from jsonb_array_elements(coalesce(p_inputs -> 'claims', '[]'::jsonb)) c;
+  v := public.fss_evaluate_base(jsonb_set(p_inputs, '{claims}', v_rest));
+  if jsonb_array_length(v_held) > 0 then
+    v := jsonb_set(v, '{claims,held}', v_held);
+    select count(*) into v_unconfirmed from jsonb_array_elements(v_held) c where c ->> 'hold' = 'unconfirmed';
+    if v_unconfirmed > 0 then
+      v := jsonb_set(v, '{unresolved}', (v -> 'unresolved') || jsonb_build_array(jsonb_build_object('code', 'claims_payment_unconfirmed', 'component', 'claims', 'kind', 'finance', 'owner', 'Finance',
+        'message', 'Finance needs to confirm payment of ' || v_unconfirmed || ' reimbursement(s) from an earlier version. They are held and not added here.')));
+    end if;
+  end if;
+  select count(*) into v_open from jsonb_array_elements(coalesce(p_inputs -> 'leave' -> 'exit_bookings', '[]'::jsonb)) b where b ->> 'state' <> 'verified';
+  if v_open = 0 then return v; end if;
+  v := jsonb_set(v, '{leave}', (v -> 'leave') || '{"status": "withheld", "amount": null}'::jsonb);
+  v := jsonb_set(v, '{unresolved}', jsonb_build_array(jsonb_build_object('code', 'exit_leave_unreconciled', 'component', 'leave', 'kind', 'blocking', 'owner', 'HR Admin, then Finance',
+         'message', v_open || ' Annual Leave booking(s) across or after the last day are not reconciled, so exit leave pay and the total are withheld. A difference of 0 does not cover them. HR records the days actually taken and Finance checks the adjustment.'))
+       || (v -> 'unresolved'));
+  return v || '{"can_be_final": false, "total": null}'::jsonb;
+end;
+$$;
+
+do $settlement$
+declare v_def text; v_pair text[]; v_oid oid;
+begin
+  -- the inputs mark the claims a version must not add
+  v_def := pg_get_functiondef('public.fss_collect(uuid)'::regprocedure);
+  if position('_fss_mark_claims' in v_def) = 0 then
+    if position(E'  return v;\nend;' in v_def) = 0 then raise exception 'Row 131: the settlement inputs could not be patched'; end if;
+    execute replace(v_def, E'  return v;\nend;', E'  v := jsonb_set(v, ''{claims}'', public._fss_mark_claims(p_employee, v -> ''claims''));\n  return v;\nend;');
+  end if;
+  -- reopening on save holds that version's claims, so the new version is worked out again with them held
+  v_def := pg_get_functiondef('public.final_settlement_save(uuid, text, text)'::regprocedure);
+  if position('held by the reopening' in v_def) = 0 then
+    if position('  insert into public.final_settlement_statements (' in v_def) = 0 then raise exception 'Row 131: the settlement save could not be patched'; end if;
+    execute replace(v_def, '  insert into public.final_settlement_statements (', E'  -- claims held by the reopening above are left out of the new version\n  v_inputs := public.fss_collect(p_employee_id);\n  v_fp := public.fss_fingerprint(v_inputs);\n  v_figures := public.fss_evaluate(v_inputs);\n\n  insert into public.final_settlement_statements (');
+  end if;
+  foreach v_pair slice 1 in array array[
+    array['claim_payroll_positions', $a$coalesce(public.claim_not_owed_reason(c.id), 'not_on_a_run')$a$, $b$coalesce(public._claim_settlement_state(c.id), public.claim_not_owed_reason(c.id), 'not_on_a_run')$b$],
+    array['expense_view', $a$public.claim_not_owed_reason(p_claim) is null$a$, $b$public.claim_not_owed_reason(p_claim) is null and public._claim_settlement_state(p_claim) is null$b$],
+    array['expense_view', $a$public.claim_not_owed_reason(p_claim) is distinct from 'paid_directly'$a$, $b$public.claim_not_owed_reason(p_claim) is distinct from 'paid_directly' and public._claim_settlement_state(p_claim) is null$b$],
+    array['_rpt_rows', $a$when public.claim_not_owed_reason(r.id) is not null then public.claim_not_owed_reason(r.id) else 'outstanding' end as bucket$a$,
+          $b$when public._claim_settlement_state(r.id) is not null then public._claim_settlement_state(r.id) when public.claim_not_owed_reason(r.id) is not null then public.claim_not_owed_reason(r.id) else 'outstanding' end as bucket$b$],
+    array['rpt_report', $a$else r.status || ', not payable' end$a$,
+          $b$when 'in_final_settlement' then 'included in final settlement' when 'settlement_paid' then 'paid with the final settlement' when 'settlement_unconfirmed' then 'held, Finance needs to confirm payment' else r.status || ', not payable' end$b$],
+    array['_rpt_rows', $a$when 'paid_directly' then 'Reimbursed directly, not on payroll'$a$,
+          $b$when 'in_final_settlement' then 'Included in final settlement' when 'settlement_paid' then 'Paid with the final settlement (Finance confirmed)' when 'settlement_unconfirmed' then 'Held: Finance needs to confirm payment' when 'paid_directly' then 'Reimbursed directly, not on payroll'$b$],
+    array['_rpt_rows', $a$when q.bucket in ('direct_not_confirmed', 'reversal_held') then 'Held: payment not settled'$a$,
+          $b$when q.bucket in ('direct_not_confirmed', 'reversal_held', 'settlement_unconfirmed') then 'Held: payment not settled' when q.bucket = 'in_final_settlement' then 'Included in final settlement' when q.bucket = 'settlement_paid' then 'Paid with the final settlement'$b$]
+  ] loop
+    select p.oid into v_oid from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = v_pair[1];
+    if v_oid is null then raise exception 'Row 131: % was not found', v_pair[1]; end if;
+    v_def := pg_get_functiondef(v_oid);
+    if position(v_pair[3] in v_def) = 0 then
+      if position(v_pair[2] in v_def) = 0 then raise exception 'Row 131: % could not be patched at: %', v_pair[1], v_pair[2]; end if;
+      execute replace(v_def, v_pair[2], v_pair[3]);
+    end if;
+  end loop;
+end
+$settlement$;

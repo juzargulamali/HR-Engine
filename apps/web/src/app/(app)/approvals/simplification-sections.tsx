@@ -45,6 +45,7 @@ export function SimplificationSections({ load, today }: { load: Simplification; 
   const claims = load.direct.state === "ok" ? load.direct.data.filter(directIsMine) : [];
   const cover = load.founderCover.state === "ok" ? load.founderCover.data.filter((c) => c.can_move) : [];
   const held = load.founderCover.state === "ok" ? load.founderCover.data.filter((c) => !c.can_move) : [];
+  const payments = load.settlementPayments.state === "ok" ? load.settlementPayments.data : [];
   return (
     <>
       {load.ownFinish.state === "failed" ? <Failed title="Finish times to check" /> : own.length > 0 ? (
@@ -76,6 +77,15 @@ export function SimplificationSections({ load, today }: { load: Simplification; 
             <li key={c.approval_id} className={row}>
               <p><strong>{c.mine ? "Your leave" : c.employee_name}</strong> · {leaveTypeLabel(c.leave_type_code)} · {dates(c.start_date, c.end_date)} · still with {c.with_name ?? "the manager"}</p>
               <p>{c.mine ? "You cannot move or decide your own leave." : "You cannot move it to yourself."} {c.with_name ?? "The manager"} can still decide it from anywhere. If they cannot, a System Administrator gives HR Admin for a short time to someone else in People &amp; Access; that person moves it to the other CEO or CTO. Remove the access afterwards.</p>
+            </li>
+          ))}</ul></CardContent></Card>
+      ) : null}
+      {load.settlementPayments.state === "failed" ? <Failed title="Reimbursement payments to confirm" /> : payments.length > 0 ? (
+        <Card id="settlement-payments" data-testid="settlement-payments"><CardHeader><CardTitle>Reimbursement payments to confirm</CardTitle></CardHeader>
+          <CardContent><ul className="space-y-4">{payments.map((t) => (
+            <li key={t.employee_id} data-actionable className={row}>
+              <p><Link className="text-primary hover:underline" href={`/employees/${t.employee_id}?tab=compensation#settlement-payment`}>Reimbursement payment to confirm: {t.employee_name}</Link></p>
+              <p className="text-muted-foreground">{t.claims} reimbursement{t.claims === 1 ? "" : "s"} of a reopened final settlement. Finance needs to confirm payment.</p>
             </li>
           ))}</ul></CardContent></Card>
       ) : null}

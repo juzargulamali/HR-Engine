@@ -104,7 +104,7 @@ describe("final settlement statement (row 96 part A)", () => {
     const fns = await admin<{ n: string; anon: boolean; auth: boolean }>(`select p.proname as n, has_function_privilege('anon', p.oid, 'execute') as anon, has_function_privilege('authenticated', p.oid, 'execute') as auth
       from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace where ns.nspname = 'public' and (p.proname like 'fss\\_%' or p.proname like 'final\\_settlement\\_%' or p.proname like 'settlement\\_method\\_validation%') order by 1`);
     expect(fns.filter((f) => f.anon)).toEqual([]);
-    expect(fns.filter((f) => f.auth).map((f) => f.n)).toEqual(["final_settlement_approve", "final_settlement_finance_check", "final_settlement_reopen", "final_settlement_save", "final_settlement_view", "settlement_method_validation_record", "settlement_method_validation_withdraw"]);
+    expect(fns.filter((f) => f.auth).map((f) => f.n)).toEqual(["final_settlement_approve", "final_settlement_finance_check", "final_settlement_payment_answer", "final_settlement_payment_checks", "final_settlement_payment_tasks", "final_settlement_reopen", "final_settlement_save", "final_settlement_view", "settlement_method_validation_record", "settlement_method_validation_withdraw"]);
   });
 
   describe("with no validated method", () => {

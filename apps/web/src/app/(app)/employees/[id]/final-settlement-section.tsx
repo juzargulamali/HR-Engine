@@ -4,6 +4,10 @@ import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/workspace/states";
 import {
   changedInputsText,
+  CLAIM_HOLD_TEXT,
+  isPaymentChecks,
+  totalsByCurrency,
+  type SettlementPaymentChecks,
   isSettlementView,
   money,
   nextStep,
@@ -18,6 +22,7 @@ import {
 import { SettlementRateForm } from "./settlement-rate-form";
 import { AcknowledgePolandExcessButton } from "./acknowledge-poland-excess-button";
 import { ConfirmPolandManualReconciliationButton } from "./confirm-poland-manual-reconciliation-button";
+import { SettlementPaymentAnswerForm } from "./settlement-payment-forms";
 import { ApproveSettlementForm, FinanceCheckForm, MethodValidationForm, ReopenSettlementForm, SaveSettlementVersionForm } from "./settlement-statement-forms";
 
 // Saudi Arabia and Poland use a daily rate entered for the person (termination_settlement_inputs); every other country uses the divisor a reviewer validated.
@@ -38,6 +43,9 @@ export async function FinalSettlementSection({ employeeId, countryCode }: { empl
     return <LoadError what="the final settlement" retryHref={`/employees/${employeeId}?tab=compensation`} note="No figure is shown because a missing input would change the total." />;
   }
 
+  const checksRead = await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ data: unknown; error: { code?: string } | null }> }).rpc("final_settlement_payment_checks", { p_employee_id: employeeId });
+  const checksAbsent = checksRead.error?.code === "42883" || checksRead.error?.code === "PGRST202"; // database update 131 not installed here
+  const checks = !checksRead.error && isPaymentChecks(checksRead.data) ? checksRead.data : null;
   const { viewer, live, versions, latest_out_of_date: outOfDate, latest_changed: changed } = data;
   const f = live.figures;
   const inputs = live.inputs;
@@ -60,6 +68,10 @@ export async function FinalSettlementSection({ employeeId, countryCode }: { empl
           ? "Approved liability. Payment is not tracked in OS, so nothing here says it was paid."
           : "Estimate. It becomes an approved liability only after HR Admin, Finance and a CEO or CTO have each reviewed a saved version. Payment is not tracked in OS."}
       </p>
+
+      {checks ? <PaymentChecks employeeId={employeeId} checks={checks} finance={viewer.is_finance} />
+        : checksAbsent ? null
+        : <LoadError what="whether reimbursements await a payment answer" retryHref={`/employees/${employeeId}?tab=compensation`} />}
 
       {blocking.length > 0 ? (
         <Alert variant="destructive" data-testid="settlement-blocking">
@@ -184,6 +196,55 @@ export async function FinalSettlementSection({ employeeId, countryCode }: { empl
   );
 }
 
+/** "Have these reimbursements already been paid?" Shown only while a reopened version leaves claims unanswered; the answers stay as history. */
+function PaymentChecks({ employeeId, checks, finance }: { employeeId: string; checks: SettlementPaymentChecks; finance: boolean }) {
+  const { open, answered } = checks;
+  if (open.length === 0 && answered.length === 0) return null;
+  return (
+    <div className="space-y-3" id="settlement-payment" data-testid="settlement-payment">
+      {open.length > 0 ? (
+        <div className="space-y-3 rounded-md border border-warning/50 p-3 text-sm">
+          <p className="font-medium">Have these reimbursements already been paid?</p>
+          <p className="text-muted-foreground">
+            An approved version included them and was then reopened, which does not show whether they were paid. {totalsByCurrency(open)} is held from every payment until Finance answers. Payment itself is checked outside OS.
+          </p>
+          <ul className="space-y-3">
+            {open.map((c) => {
+              const label = `${money(c.amount, c.currency)}, claim of ${c.claim_date}`;
+              return (
+                <li key={c.claim_id} className="space-y-2 border-t border-border pt-3" data-testid={`settlement-payment-${c.claim_id}`}>
+                  <p><span className="font-medium">{label}</span> <span className="text-muted-foreground">(version {c.version_no})</span></p>
+                  {c.last_answer === "unsure" ? <p className="text-muted-foreground">{c.last_by} answered unsure on {when(c.last_at)}{c.last_note ? `: ${c.last_note}` : "."}</p> : null}
+                  {c.can_answer ? (
+                    <SettlementPaymentAnswerForm key={`${c.claim_id}-${c.last_at ?? ""}`} employeeId={employeeId} statementId={c.statement_id} claimId={c.claim_id} label={label} unpaidBlocked={c.unpaid_blocked} />
+                  ) : (
+                    <p data-testid="settlement-payment-waiting">
+                      Finance needs to confirm payment. {c.reopened_by_you && finance ? "You reopened the version, so another Finance person answers. " : ""}
+                      {c.finance_names ? `Who can answer: ${c.finance_names}.` : "No independent Finance person is available. A System Administrator gives the Finance role for this company to another person."}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+      {answered.length > 0 ? (
+        <details className="rounded-md border border-border p-3 text-sm" data-testid="settlement-payment-history">
+          <summary className="cursor-pointer font-medium">Payment answers ({answered.length})</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {answered.map((a, n) => (
+              <li key={`${a.claim_id}-${n}`}>
+                {money(a.amount, a.currency)}: {a.answer === "paid" ? "already paid" : "not paid"}, recorded by {a.by} on {when(a.at)} (version {a.version_no}){a.note ? `: ${a.note}` : "."}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 function ItemList({ items }: { items: SettlementItem[] }) {
   return (
     <ul className="mt-1 list-disc space-y-1 pl-5">
@@ -217,7 +278,7 @@ function ClaimRows({ title, note, claims, testId }: { title: string; note: strin
         {claims.map((c) => (
           <li key={c.id}>
             {money(c.amount, c.currency)}, claim of {c.claim_date}
-            {c.run ? `, on the ${runLabel(c.run)}${c.run.sent_at ? ` (sent ${when(c.run.sent_at)})` : " (not sent yet)"}` : c.status === "approved" ? "" : " (not decided yet)"}
+            {c.hold ? `. ${CLAIM_HOLD_TEXT[c.hold] ?? "Held"}` : c.run ? `, on the ${runLabel(c.run)}${c.run.sent_at ? ` (sent ${when(c.run.sent_at)})` : " (not sent yet)"}` : c.status === "approved" ? "" : " (not decided yet)"}
           </li>
         ))}
       </ul>
@@ -280,7 +341,8 @@ function Figures({ f, currency, compact = false }: { f: SettlementFigures; curre
           </dd>
         </div>
       </dl>
-      <ClaimRows testId="settlement-claims-approved" title="Approved, not on a payroll run" note="Counted in the figure above." claims={f.claims.approved_not_on_run} />
+      <ClaimRows testId="settlement-claims-approved" title="Approved, not on a payroll run" note="Counted in the figure above. Once this version is approved they are included in the final settlement and paid no other way." claims={f.claims.approved_not_on_run} />
+      <ClaimRows testId="settlement-claims-held" title={`Not added: ${totalsByCurrency(f.claims.held ?? [])} paid or included elsewhere, or waiting for Finance`} note="Not in the total and not available to pay from this version." claims={f.claims.held ?? []} />
       <ClaimRows testId="settlement-claims-included" title="On a payroll run that has not been sent" note="Not added here: they are paid through that run. Finance to confirm." claims={f.claims.included_not_sent} />
       <ClaimRows testId="settlement-claims-sent" title="On a payroll run that was sent" note="Not added here. Sent is not proof of payment; Finance to confirm. Payment is tracked outside OS." claims={f.claims.sent} />
       <ClaimRows testId="settlement-claims-unresolved" title="Unresolved" note="Not added here. Finance to say how each is handled." claims={f.claims.unresolved} />

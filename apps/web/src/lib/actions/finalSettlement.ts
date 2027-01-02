@@ -125,3 +125,25 @@ export async function recordSettlementMethodValidation(_prev: SettlementActionSt
   revalidatePath(`/employees/${d.employeeId}`);
   return { error: null, ok: "Validation recorded. Statements now show the reviewer and the rule version beside the figure." };
 }
+
+const answerSchema = z.object({ employeeId: uuid, statementId: uuid, claimId: uuid, answer: z.enum(["paid", "unpaid", "unsure"], { message: "Choose yes, no or unsure." }), note: text(500) });
+const ANSWERED = { paid: "Recorded as paid. It stays out of every payment.", unpaid: "Recorded as not paid. It can now be paid once, by payroll or a new settlement version.", unsure: "Recorded as unsure. Payment stays held until Finance answers yes or no." } as const;
+
+export async function answerSettlementPayment(_prev: SettlementActionState, formData: FormData): Promise<SettlementActionState> {
+  const values = typed(formData);
+  const parsed = answerSchema.safeParse(values);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check what you entered.", values };
+  const supabase = await createClient();
+  const { error } = await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ error: { message: string; code?: string } | null }> }).rpc("final_settlement_payment_answer", {
+    p_statement_id: parsed.data.statementId, p_claim_id: parsed.data.claimId, p_answer: parsed.data.answer, p_note: parsed.data.note || null,
+  });
+  // read again either way: someone else may have answered, and a lost reply must show what was saved
+  revalidatePath(`/employees/${parsed.data.employeeId}`);
+  if (error) {
+    const own = error.code === "22023" ? plainMessage(error.message) : plain(error, "We couldn't confirm the answer was recorded. Reload and check before trying again.");
+    return { error: own, values };
+  }
+  revalidatePath("/approvals");
+  revalidatePath("/reimbursements");
+  return { error: null, ok: ANSWERED[parsed.data.answer] };
+}

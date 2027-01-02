@@ -8,6 +8,13 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-02 (Final settlement and reimbursements: one obligation for each claim) | draft pull request | row 131
+* Every reimbursement an approved final settlement includes, ordinary or reversed, is paid no other way: not by payroll generation or a line added by hand, a direct payment, a recorded payment or another settlement. This replaces the narrower reversed-expense rule below.
+* Reopening a version (by hand, or by saving changed figures) holds its claims until independent Finance answers, claim by claim: paid, unpaid (with what was checked) or unsure. Answers are kept and never edited. Older approved and reopened versions are covered without rewriting them.
+* A run prepared earlier with such a claim cannot be submitted or marked sent; generating it again leaves the claim out. Owner file `approvals_alerts_25_settlement_overlap_readonly.sql` lists possible double payments for reconciliation outside OS.
+* Test only: the released-dates leave case now places its fictional dates from the database date (its fixed September dates had aged out of the 93-day list).
+* **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.
+
 ### 2027-01-01 (Approvals and alerts: payment integrity checks) | draft pull request | row 131
 * A direct repayment found unpaid after a bank reversal returns to payroll and stays there: no new or hand-recorded direct payment.
 * A reversed, payroll-routed expense listed by an approved final settlement is not added to ordinary payroll while that settlement stays approved.

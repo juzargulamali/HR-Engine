@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { sectionActions } from "@/app/(app)/approvals/my-actions";
-import { waitingOnOthers } from "@/app/(app)/approvals/simplification-sections";
+import { SimplificationSections, waitingOnOthers } from "@/app/(app)/approvals/simplification-sections";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { directIsMine, simplificationActions, type DirectClaim, type FounderCover, type LeaveStep, type Simplification } from "./simplification";
 
 const claim = (over: Partial<DirectClaim>): DirectClaim => ({
@@ -14,7 +16,18 @@ const reversal = (status: "reported" | "confirmed") => ({ id: "r1", status, amou
 const cover: FounderCover = { approval_id: "a1", request_id: "l1", employee_name: "Hana HR", leave_type_code: "sick", start_date: "2027-01-04", end_date: "2027-01-05", with_name: "Ana Approver", step_since: "2027-01-01T00:00:00Z", working_days: 6, urgent: false, founders: [{ employee_id: "e1", name: "Ben Founder" }], can_move: true, mine: false };
 const step: LeaveStep = { approval_id: "a1", request_id: "l1", employee_name: "Hana HR", leave_type_code: "sick", start_date: "2027-01-04", end_date: "2027-01-05", total_days: 2, step_since: "2027-01-01T00:00:00Z", manager_name: "Ana Approver", working_days: 6, urgent: false, ordinary: true, calendar_missing: false, can_decide: false };
 const load = (direct: DirectClaim[] = [], founderCover: FounderCover[] = [], leaveSteps: LeaveStep[] = []): Simplification => ({
-  ownFinish: { state: "ok", data: { open_shifts: [], items: [] } }, leaveSteps: { state: "ok", data: leaveSteps }, founderCover: { state: "ok", data: founderCover }, direct: { state: "ok", data: direct },
+  ownFinish: { state: "ok", data: { open_shifts: [], items: [] } }, leaveSteps: { state: "ok", data: leaveSteps }, founderCover: { state: "ok", data: founderCover }, direct: { state: "ok", data: direct }, settlementPayments: { state: "ok", data: [] },
+});
+
+describe("reimbursement payments to confirm", () => {
+  it("one task for each person, whatever the number of claims, opening the question", () => {
+    const actions = simplificationActions({ ...load(), settlementPayments: { state: "ok", data: [{ employee_id: "e9", employee_name: "Lee Leaver", claims: 3 }] } });
+    expect(actions).toEqual([{ key: "settlement-payment:e9", title: "Reimbursement payment to confirm: Lee Leaver", since: null, href: "/employees/e9?tab=compensation#settlement-payment" }]);
+    const drawn = renderToStaticMarkup(createElement(SimplificationSections, { load: { ...load(), settlementPayments: { state: "ok", data: [{ employee_id: "e9", employee_name: "Lee Leaver", claims: 3 }] } }, today: "2027-01-02" }));
+    expect(drawn.match(/Reimbursement payment to confirm: /g)).toHaveLength(1);
+    const failed = renderToStaticMarkup(createElement(SimplificationSections, { load: { ...load(), settlementPayments: { state: "failed" } }, today: "2027-01-02" }));
+    expect(failed).toContain("Reimbursement payments to confirm");
+  });
 });
 
 describe("payment states say who acts now", () => {

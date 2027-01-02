@@ -90,7 +90,7 @@ export async function loadMySectionActions(supabase: Client, viewer: Viewer): Pr
   const payrollToDecide = payroll.error ? null : parsePayrollRunsToDecide(payroll.data);
   const loads: SectionLoads = { payrollToDecide, roundA, personalCorrections, payChanges, leaveChanges, leaveWaitingOnHr, leaveSecondReviews, leavePayDifferences, payrollSendExceptions, leaveAdvanceRechecks, recoveryCreditsWaiting, workOnLeave: workOnLeave ?? [], simplification };
   const failed = !!work.error || payrollToDecide === null || workOnLeave === null
-    || [roundA.hrLeave, roundA.pay, roundA.exits, roundA.gaps, roundA.notices, personalCorrections, payChanges, leaveChanges, leaveWaitingOnHr, leaveSecondReviews, leavePayDifferences, payrollSendExceptions, leaveAdvanceRechecks, recoveryCreditsWaiting, simplification.ownFinish, simplification.leaveSteps, simplification.founderCover, simplification.direct].some((x) => x?.state === "failed");
+    || [roundA.hrLeave, roundA.pay, roundA.exits, roundA.gaps, roundA.notices, personalCorrections, payChanges, leaveChanges, leaveWaitingOnHr, leaveSecondReviews, leavePayDifferences, payrollSendExceptions, leaveAdvanceRechecks, recoveryCreditsWaiting, simplification.ownFinish, simplification.leaveSteps, simplification.founderCover, simplification.direct, simplification.settlementPayments].some((x) => x?.state === "failed");
   return { actions: sectionActions(loads, viewer.userId), failed };
 }
 

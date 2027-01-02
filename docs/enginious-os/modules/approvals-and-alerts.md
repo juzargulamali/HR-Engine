@@ -55,3 +55,10 @@ Rows 128 to 131 check eligibility inside each function; the screens only draw wh
 * Not checked: a screen reader, Firefox, WebKit, Safari, physical phones, hosted behaviour and speed. Also in the browser: an uncertain transfer recorded as paid from independent bank evidence, the claimant's old and fresh pages after payroll is chosen, and a temporary substitute who can only move the leave. Not driven in the browser: the sole HR leave held view, salary decline and withdrawal, and the Sales, Projects and equipment oversight rows (unit tests only).
 * Waiting on others does not list record-change confirmations; those stay on their own screens.
 * Removing temporary cover is a step in the administrator's checklist, not an automatic reminder.
+
+## Final settlement and reimbursements (2 January 2027, row 131)
+
+* One obligation per claim: see `04-flows` section B1.10 and `03-roles` for who answers. State is derived from the saved versions and `final_settlement_claim_answers`; nothing is backfilled.
+* Screens: Compensation tab, Final settlement card (question, held list, answer history); For me, menu and My Day (one task per person); claim page, Reimbursements list and Reports (**Included in final settlement**, **Finance needs to confirm payment**, **Paid with the final settlement**). Web: `final-settlement-section.tsx`, `settlement-payment-forms.tsx`, `lib/actions/finalSettlement.ts`.
+* Tests: `approvals_alerts_simplification.rls.test.ts` (row 131, the leaver group), `approvals_alerts_upgrade.rls.test.ts` (approved versions that existed before the upgrade).
+* Not verified: any hosted database, Preview or Production; actual bank payments are outside OS.

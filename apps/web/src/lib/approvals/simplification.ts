@@ -25,7 +25,7 @@ export type DirectClaim = {
   approver_name: string | null; reconcile_reason: "approver_unavailable" | "claim_changed" | "claimant_authority" | "unsure" | "approver_overdue" | null; finance_names: string | null;
   reversal: { id: string; status: "reported" | "held_for_review" | "confirmed"; amount: number; reversed_on: string; reason: string; prepared_by: string | null; partial: boolean } | null;
   can_clear: boolean; can_reserve: boolean; can_proof: boolean; can_release: boolean; can_unsure: boolean; can_confirm: boolean; can_reconcile: boolean;
-  in_settlement?: boolean; can_evidence?: boolean; can_report_reversal: boolean; can_review_reversal: boolean; can_route: boolean; can_route_direct: boolean;
+  settlement?: "in_final_settlement" | "settlement_paid" | "settlement_unconfirmed" | null; can_evidence?: boolean; can_report_reversal: boolean; can_review_reversal: boolean; can_route: boolean; can_route_direct: boolean;
 };
 
 async function read<T>(supabase: Client, fn: string, ok: (v: unknown) => boolean): Promise<Load<T>> {
@@ -46,9 +46,12 @@ export const loadLeaveSteps = (s: Client) => read<LeaveStep[]>(s, "leave_manager
 export const loadFounderCover = (s: Client) => read<FounderCover[]>(s, "leave_founder_cover_options", list);
 export const loadDirectClaims = (s: Client) => read<DirectClaim[]>(s, "expense_direct_list", list);
 
+export type SettlementPaymentTask = { employee_id: string; employee_name: string; claims: number };
+export const loadSettlementPayments = (s: Client) => read<SettlementPaymentTask[]>(s, "final_settlement_payment_tasks", list);
+
 export async function loadSimplification(supabase: Client) {
-  const [ownFinish, leaveSteps, founderCover, direct] = await Promise.all([loadOwnFinish(supabase), loadLeaveSteps(supabase), loadFounderCover(supabase), loadDirectClaims(supabase)]);
-  return { ownFinish, leaveSteps, founderCover, direct };
+  const [ownFinish, leaveSteps, founderCover, direct, settlementPayments] = await Promise.all([loadOwnFinish(supabase), loadLeaveSteps(supabase), loadFounderCover(supabase), loadDirectClaims(supabase), loadSettlementPayments(supabase)]);
+  return { ownFinish, leaveSteps, founderCover, direct, settlementPayments };
 }
 export type Simplification = Awaited<ReturnType<typeof loadSimplification>>;
 
@@ -72,7 +75,9 @@ export function simplificationActions(l: Simplification): Action[] {
     // moving the decision is this person's one task on it; whoever can also decide it already has the entry above
     ...rows(l.founderCover).filter((c) => c.can_move && !decidable.has(c.approval_id)).map((c) => ({ key: `approval:${c.approval_id}`, title: `Leave you can move to the other CEO or CTO: ${c.employee_name}`, since: c.step_since, href: "/approvals#founder-cover" })),
     ...rows(l.direct).filter(directIsMine).map((c) => ({ key: `expense:${c.claim_id}`, title: `${directTitle(c)}: ${c.claimant_name}`, since: null, href: "/approvals#direct-expenses" })),
+    // one task for each person, however many of their claims wait for an answer
+    ...rows(l.settlementPayments).map((t) => ({ key: `settlement-payment:${t.employee_id}`, title: `Reimbursement payment to confirm: ${t.employee_name}`, since: null, href: `/employees/${t.employee_id}?tab=compensation#settlement-payment` })),
   ];
 }
 export const simplificationFailed = (l: Simplification) =>
-  [l.ownFinish, l.leaveSteps, l.founderCover, l.direct].some((x) => x.state === "failed");
+  [l.ownFinish, l.leaveSteps, l.founderCover, l.direct, l.settlementPayments].some((x) => x.state === "failed");
