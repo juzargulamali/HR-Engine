@@ -1231,7 +1231,9 @@ begin
   if char_length(v_evidence) < 10 then raise exception 'Give the reference, or say what you checked (at least 10 characters).' using errcode = '22023'; end if;
   insert into public.final_settlement_claim_corrections (claim_id, statement_id, answer_id, prior_answer, proposed, amount, currency, reason, evidence, raised_by)
     values (c.id, a.statement_id, a.id, a.answer, case a.answer when 'paid' then 'unpaid' else 'paid' end, c.total_amount, c.currency, v_reason, v_evidence, auth.uid()) returning id into v_id;
-  perform public._exp_log(c.id, 'final settlement answer: correction raised', v_reason);
+  -- The expense's own history is read by the claimant and whoever entered it, so it takes the payment status only. Finance's reasons, notes and
+  -- references stay in the settlement records, here and in the two functions below.
+  perform public._exp_log(c.id, 'final settlement payment: being confirmed');
   return v_id;
 end $$;
 revoke all on function public.final_settlement_correction_raise(uuid, text, text) from public, anon;
@@ -1277,7 +1279,7 @@ begin
     insert into public.final_settlement_claim_answers (statement_id, claim_id, answer, note, amount, currency, decided_by, correction_id)
       select l.id, c.id, x.proposed, v_note, x.amount, x.currency, auth.uid(), x.id from public._fs_listings(c.id) l where l.status = 'reopened' order by l.version_no;
   end if;
-  perform public._exp_log(c.id, 'final settlement answer correction: ' || p_outcome, v_note);
+  perform public._exp_log(c.id, 'final settlement payment: ' || case p_outcome when 'verified' then x.proposed when 'rejected' then x.prior_answer else 'being confirmed' end);
   return p_outcome;
 end $$;
 revoke all on function public.final_settlement_correction_review(uuid, text, text, text) from public, anon;
@@ -1316,7 +1318,7 @@ begin
   if p_answer = 'unpaid' and public._fs_conflict(p_claim_id) is not null then raise exception '%', public._fs_conflict(p_claim_id) using errcode = 'P0001', hint = 'reconcile_first'; end if;
   insert into public.final_settlement_claim_answers (statement_id, claim_id, answer, note, amount, currency, decided_by)
     select l.id, c.id, p_answer, left(v_note, 500), c.total_amount, c.currency, auth.uid() from public._fs_unresolved(p_claim_id) l order by l.version_no;
-  perform public._exp_log(p_claim_id, 'final settlement payment: ' || p_answer, v_note);
+  perform public._exp_log(p_claim_id, 'final settlement payment: ' || case p_answer when 'unsure' then 'being confirmed' else p_answer end);
   return p_answer;
 end $$;
 revoke all on function public.final_settlement_payment_answer(uuid, uuid, text, text) from public, anon;

@@ -1120,6 +1120,54 @@ describe("row 131: a Finance employee's own expense", () => {
       expect(await lines(t.materials)).toHaveLength(1);
     });
 
+    it("Finance's settlement notes stay out of the expense that an ordinary entrant reads", async () => {
+      // a project manager, not Finance, enters a modern expense for a colleague who then leaves
+      const pm = await newPerson(COMPANY_AE, "AE"), who = await newPerson(COMPANY_AE, "AE"), second = await finPerson();
+      const project = randomUUID();
+      await db.seed(`insert into proj_company_grants (user_id, company_id, capabilities) values ('${pm.userId}', '${COMPANY_AE}', '{}'), ('${who.userId}', '${COMPANY_AE}', '{}') on conflict do nothing;
+        insert into proj_projects (id, company_id, reference, name, kind, pm_user_id, created_by) values ('${project}', '${COMPANY_AE}', 'FIC-P1', 'Fictional stand', 'internal', '${pm.userId}', '${pm.userId}');
+        insert into proj_project_members (project_id, user_id, role) values ('${project}', '${pm.userId}', 'pm'), ('${project}', '${who.userId}', 'member') on conflict do nothing;
+        update proj_project_members set added_at = now() - interval '400 days' where project_id = '${project}';
+        insert into compensation_details (employee_id, effective_from, base_salary, currency, created_by) select id, hire_date, 9000, 'AED', '${hr.userId}' from employees where id = '${who.employeeId}' and not exists (select 1 from compensation_details where employee_id = '${who.employeeId}')`);
+      const claimId = (await value<Row>(pm, "expense_save($1::jsonb)", [JSON.stringify({ kind: "project", project_id: project, employee_id: who.employeeId, expense_date: today, amount: 75, category: "travel", purpose: "Fictional delivery run", receipt_path: `${COMPANY_AE}/${pm.employeeId}/receipts/delegated.pdf` })])).claim_id as string;
+      // fixture only: cleared without the review chain, which this test is not about
+      await db.seed(`set session_replication_role = replica; update reimbursement_claims set status = 'approved' where id = '${claimId}'; update expense_items set stage = 'cleared' where claim_id = '${claimId}';
+        insert into expense_events (claim_id, actor, action, note, version) values ('${claimId}', '${pm.userId}', 'returned', 'KEEP-ORDINARY-NOTE', 1); reset session_replication_role`);
+      await db.seed(`update employees set employment_status = 'terminated', termination_date = '${today}' where id = '${who.employeeId}'`);
+      const v1 = await approveSettlement(who.employeeId);
+      await reopen(v1.id);
+
+      await answer(finance, v1.id, claimId, "unsure", "PRIVATE-UNSURE cannot find it yet");
+      await answer(finance, v1.id, claimId, "paid", "PRIVATE-BANKREF-0001 on the statement");
+      const first = await raise(finance, (await inForce(who.employeeId, claimId)).answer_id, "PRIVATE-REASON wrong line", "PRIVATE-EVIDENCE statement page");
+      await review(second, first, "unsure", "PRIVATE-HOLDNOTE asked the bank");
+      await review(second, first, "verified", "PRIVATE-VERIFYNOTE nothing left", "PRIVATE-RECONCILED note");
+      const next = await raise(finance, (await inForce(who.employeeId, claimId)).answer_id, "PRIVATE-REASON2 found it after all", "PRIVATE-EVIDENCE2 second page");
+      const third = await finPerson(); // the second person gave the answer now being corrected
+      await review(third, next, "rejected", "PRIVATE-REJECTNOTE not this claim");
+
+      const readers = [pm, who];
+      for (const reader of readers) {
+        const shown = await value<Row>(reader, "expense_view($1)", [claimId]);
+        expect(shown).toMatchObject({ claim_id: claimId });
+        const notes = (shown.events as Row[]).map((e) => e.note).filter(Boolean);
+        expect(notes).toContain("KEEP-ORDINARY-NOTE");
+        expect(JSON.stringify(shown)).not.toMatch(/PRIVATE-/);
+        expect((shown.events as Row[]).filter((e) => e.action.startsWith("final settlement")).map((e) => [e.action, e.note])).toEqual([
+          ["final settlement payment: being confirmed", null], ["final settlement payment: paid", null],
+          ["final settlement payment: being confirmed", null], ["final settlement payment: being confirmed", null], ["final settlement payment: unpaid", null],
+          ["final settlement payment: being confirmed", null], ["final settlement payment: unpaid", null]]);
+        await expect(checks(who.employeeId, reader)).rejects.toThrow(/not permitted/);
+        expect(await run(reader, "select 1 from audit_log where table_name like 'final_settlement_claim%'")).toEqual([]);
+        expect(await run(reader, "select 1 from final_settlement_claim_answers")).toEqual([]); // row security: not theirs
+      }
+      expect(await admin(`select note from expense_events where claim_id = '${claimId}' and note like '%PRIVATE-%'`)).toEqual([]);
+      // the restricted record keeps every word of it, for those who may read the settlement
+      const record = JSON.stringify(await checks(who.employeeId, second));
+      for (const mark of ["BANKREF-0001", "REASON wrong line", "EVIDENCE statement page", "HOLDNOTE", "VERIFYNOTE", "RECONCILED", "REASON2", "EVIDENCE2", "REJECTNOTE"]) expect(record).toContain(`PRIVATE-${mark}`);
+      expect((await history(claimId)).map((a) => [a.answer, a.corrected])).toEqual([["unsure", false], ["paid", false], ["unpaid", true]]);
+    });
+
     it("with no independent Finance person the correction stays held and says who is missing", async () => {
       const t = await twins();
       await reopen(t.v1.id);
