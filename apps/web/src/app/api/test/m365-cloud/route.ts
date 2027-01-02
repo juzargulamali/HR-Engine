@@ -31,6 +31,8 @@ export async function POST(req: Request) {
       case "put": { const parent = await walk(b.path ?? []); const it = cloud.put(parent, b.name!, new TextEncoder().encode(b.text ?? ""), b.id ? { id: b.id } : {}); return NextResponse.json({ id: it.id, versionId: (await cloud.getItem(it.id))?.versionId }); }
       case "edit": { const it = cloud.edit(b.id!, new TextEncoder().encode(b.text ?? "")); return NextResponse.json({ id: it.id, versionId: it.versionId }); }
       case "folder": return NextResponse.json({ id: await walk(b.path ?? []) });
+      // creates the folder chain (like a person making the folders in Explorer) and returns the last folder's id; existing folders are reused
+      case "mkdir": { let cur = cloud.rootId; for (const seg of b.path ?? []) cur = (await cloud.ensureFolder(cur, seg)).id; return NextResponse.json({ id: cur }); }
       case "protect": cloud.setProtection(b.id!, (b.state ?? "unknown") as "restricted" | "inherited" | "unknown"); return NextResponse.json({ ok: true });
       case "list": { const out: { id: string; name: string; isFolder: boolean }[] = []; let cursor: string | null = null; const id = await walk(b.path ?? []); do { const pg = await cloud.listChildren(id, cursor); out.push(...pg.items.map((i) => ({ id: i.id, name: i.name, isFolder: i.isFolder }))); cursor = pg.nextCursor; } while (cursor); return NextResponse.json({ items: out }); }
       case "rename": cloud.rename(b.id!, b.name!); return NextResponse.json({ ok: true });
@@ -65,7 +67,7 @@ export async function POST(req: Request) {
       // inject a fault into the stand-in's own read operations (getItem, listChildren, ...): a temporary Microsoft read error, thrown N times (local test only, same guard)
       case "failNext": cloud.failNext({ op: b.failOp ?? "getItem", kind: (b.kind === "throttled" || b.kind === "timeout" ? b.kind : "unavailable") as "timeout" | "throttled" | "unavailable", times: b.times ?? 1, ...(b.lostSuccess ? { lostSuccess: true } : {}) }); return NextResponse.json({ ok: true });
       // FM proof (same guard): the identity of an item by id (name, parent) so a proof can show the SAME folder id before and after a move; a lost-success fault; a permission view the move guard must refuse to trust
-      case "item": { const it = await cloud.getItem(b.id!); return NextResponse.json({ item: it ? { id: it.id, name: it.name, parentId: it.parentId, isFolder: it.isFolder } : null }); }
+      case "item": { const it = await cloud.getItem(b.id!); return NextResponse.json({ item: it ? { id: it.id, name: it.name, parentId: it.parentId, isFolder: it.isFolder, etag: it.etag, versionId: it.versionId } : null }); }
       case "permissions": cloud.setPermissions(b.id!, { readable: b.readable !== false, complete: b.complete !== false, entries: b.entryKind === "link" || b.entryKind === "unknown" ? [{ kind: b.entryKind, roles: ["read"] }] : b.entryKind === "group" ? [{ kind: "group", id: b.entryId ?? "g-extra", roles: ["read", "write"] }] : [] });   // "group": a named writer group (QA2: an extra writer on a child) return NextResponse.json({ ok: true });
       case "requests": return NextResponse.json({ requests: cloud.requests.length });
       default: return NextResponse.json({ error: "unknown op" }, { status: 400 });

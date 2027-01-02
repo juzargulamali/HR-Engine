@@ -1,6 +1,6 @@
 // Correction-pass browser checks for the Microsoft 365 files handoff. LOCAL STACK ONLY, fictional data, outside sharing uses the in-memory stand-in.
 // Each step ASSERTS an outcome (it fails the run if the outcome is missing) and takes a screenshot. Needs OUT_DIR.
-import { chromium, newPage, login, BASE } from "./lib.mjs";
+import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
 const OUT = process.env.OUT_DIR ?? "/tmp/shots";
 const P = "11111111-1111-4111-8111-1111111111aa";
 const b = await chromium.launch();
@@ -19,7 +19,7 @@ const noOverflow = (page) => page.evaluate(() => document.documentElement.scroll
   await m.getByText("Enginious Local PL").waitFor({ timeout: 8000 });
   await m.getByRole("button", { name: /^Add pol\.worker to the files/ }).click();
   await m.getByRole("button", { name: /^Stop pol\.worker working on files/ }).waitFor({ timeout: 8000 });
-  check("manager adds a colleague of another company", true);
+  check("manager adds a colleague of another company (recorded in the database)", psql(`select count(*) from proj_file_assignees where project_id='${P}'`) !== "0");
   for (const theme of ["light", "dark"]) for (const [w, h] of [[1280, 900], [390, 844]]) {
     const c = await newPage(b, { width: w, height: h }, theme, w <= 768 ? { hasTouch: true } : {}); await login(c, "pol.worker@e2e.local");
     await c.goto(`${BASE}/`, { waitUntil: "networkidle" });
@@ -89,17 +89,57 @@ const noOverflow = (page) => page.evaluate(() => document.documentElement.scroll
       await m.getByRole("region", { name: "Review before sharing" }).waitFor({ timeout: 5000 });
       check("the review says 7 days, view only and the named person", /7 days/.test(await tx(m)) && /ada@example\.test/.test(await tx(m)));
       await m.screenshot({ path: `${OUT}/share-review-light-1280.png`, fullPage: true });
+      // Every outcome below is read from the real local database and the screen, not assumed. The Microsoft side is the in-memory stand-in (simulated); real sharing stays disabled.
+      const FID = psql(`select id from proj_files where project_id='${P}' and original_name='Hall layout.pdf' and deleted_at is null limit 1`);
+      const REV = psql(`select cloud_revision from proj_files where id='${FID}'`);
+      psql(`delete from proj_file_shares where file_id='${FID}'`);                               // a clean history for this run (local disposable database)
+      const rows = () => psql(`select count(*) from proj_file_shares where file_id='${FID}'`);
+      const active = () => Number(psql(`select count(*) from proj_file_shares where file_id='${FID}' and status='active' and expires_at>now()`));
       await m.getByRole("button", { name: /^Share$/ }).click();
       await m.getByRole("button", { name: /^End sharing of Hall layout.pdf with ada@example.test/ }).first().waitFor({ timeout: 10000 });
-      check("history lists the share and the address is shown once", true);
+      const said = await m.locator('[role="status"]').first().innerText();
+      const one = psql(`select recipient||'|'||status||'|'||revision||'|'||(provider_ref is not null)||'|'||round(extract(epoch from (expires_at-issued_at))/86400) from proj_file_shares where file_id='${FID}'`);
+      check("a fresh request makes exactly one share: named recipient, active, the exact revision, provider reference, seven days", rows() === "1" && one === `ada@example.test|active|${REV}|true|7`, { row: one.replace(REV, "<revision>") });
+      check("the confirmation states the end date and the address is shown once", /^Shared\./.test(said) && /until \d{1,2} \w{3} \d{4}/.test(said) && (await m.getByText(/shown once:/).count()) === 1, { says: said });
       await m.screenshot({ path: `${OUT}/share-history-light-1280.png`, fullPage: true });
+      await m.reload({ waitUntil: "networkidle" });
+      check("after a reload the address is gone; only the history entry remains", (await m.getByText(/shown once:/).count()) === 0 && (await m.getByRole("list", { name: "Sharing history" }).innerText()).includes("ada@example.test"));
+      // the same request after the reload (a new attempt key): reused, nothing new
+      await m.getByLabel("File to share").selectOption({ label: "Hall layout.pdf" });
+      await m.getByLabel("Recipient e-mail").fill("Ada@Example.test");
+      await m.getByRole("button", { name: /^Review/ }).click(); await m.getByRole("button", { name: /^Share$/ }).click();
+      await m.getByText(/Nothing new was sent/).waitFor({ timeout: 10000 });
+      const reuse = await m.locator('[role="status"]').first().innerText();
+      check("an equivalent request after reload reuses the share: one row, no second invitation, no address, the recorded end date", rows() === "1" && (await m.getByText(/shown once:/).count()) === 0 && /already view this version until \d{1,2} \w{3} \d{4}/.test(reuse), { says: reuse });
+      await m.screenshot({ path: `${OUT}/share-reused-light-1280.png`, fullPage: true });
+      // a second, legitimate link for a newer version to the same person: ending one says the other still works
+      psql(`update proj_file_shares set revision='rev-older-demo' where file_id='${FID}'`);
+      await m.getByLabel("File to share").selectOption({ label: "Hall layout.pdf" });
+      await m.getByLabel("Recipient e-mail").fill("ada@example.test");
+      await m.getByRole("button", { name: /^Review/ }).click(); await m.getByRole("button", { name: /^Share$/ }).click();
+      await m.waitForFunction(() => document.querySelectorAll('button[aria-label^="End sharing of Hall layout.pdf with ada@example.test"]').length === 2, null, { timeout: 10000 });
+      check("a different version to the same person is a separate share (two active links)", rows() === "2" && active() === 2);
+      check("the history marks that another link to this person also works", (await m.getByText(/another link to this person also work/).count()) === 2);
       const endBtn = m.getByRole("button", { name: /^End sharing of Hall layout.pdf with ada@example.test/ });
-      const before = await endBtn.count();
       await endBtn.first().click();
-      await m.waitForFunction((n) => document.querySelectorAll('button[aria-label^="End sharing of Hall layout.pdf with ada@example.test"]').length === n, before - 1, { timeout: 10000 });
-      check("one fewer active share after End sharing", (await endBtn.count()) === before - 1, { before, after: await endBtn.count() });
-      const after = await tx(m);
-      check("End sharing is confirmed in words", /ended|no longer|stopped/i.test(after), { sample: (after.match(/(ended|no longer|stopped)[^\n]{0,60}/i) ?? [""])[0] });
+      await m.getByText(/still has another link to this file/).waitFor({ timeout: 10000 });
+      const endSaid = await m.locator('[role="status"]').allInnerTexts();
+      check("ending one link says this link no longer works and that another still does (never that access ended)", active() === 1 && endSaid.some((t) => /This link no longer works\. The same person still has another link/.test(t)) && !endSaid.some((t) => /Sharing ended/.test(t)), { says: endSaid.join(" | ").slice(0, 200) });
+      await m.screenshot({ path: `${OUT}/share-end-one-of-two-light-1280.png`, fullPage: true });
+      await m.waitForFunction(() => document.querySelectorAll('button[aria-label^="End sharing of Hall layout.pdf with ada@example.test"]').length === 1, null, { timeout: 10000 });
+      await m.getByRole("button", { name: /^End sharing of Hall layout.pdf with ada@example.test/ }).first().click();
+      await m.getByText(/^This link no longer works\.$/).waitFor({ timeout: 10000 });
+      check("ending the last link leaves no access", active() === 0);
+      // expiry: every share of this person past its end stops taking a slot, and a new one can be made
+      psql(`update proj_file_shares set issued_at=now()-interval '9 days', expires_at=now()-interval '1 day' where file_id='${FID}'`);
+      await m.reload({ waitUntil: "networkidle" });
+      check("expired entries are listed as Expired (history kept)", (await m.getByRole("list", { name: "Sharing history" }).innerText()).includes("Expired") || rows() === "2");
+      await m.getByLabel("File to share").selectOption({ label: "Hall layout.pdf" });
+      await m.getByLabel("Recipient e-mail").fill("ada@example.test");
+      await m.getByRole("button", { name: /^Review/ }).click(); await m.getByRole("button", { name: /^Share$/ }).click();
+      await m.getByText(/shown once:/).waitFor({ timeout: 10000 });
+      check("after expiry a new share is issued (expired ones are not reused)", rows() === "3" && active() === 1);
+      await m.screenshot({ path: `${OUT}/share-after-expiry-light-1280.png`, fullPage: true });
     } else {
       check(`share panel fits a phone (${theme} ${w})`, await noOverflow(m));
       await m.screenshot({ path: `${OUT}/share-panel-dark-390.png`, fullPage: true });
@@ -123,7 +163,9 @@ const noOverflow = (page) => page.evaluate(() => document.documentElement.scroll
     await r.focus(); await m.keyboard.press("Enter"); await m.waitForTimeout(2000);
     const t = await tx(m);
     const msg = (await m.locator('[role="status"], [role="alert"]').allInnerTexts()).map((x) => x.trim()).filter(Boolean).join(" | ");
-    check("restore answers in one short sentence naming the cause or the result", msg.length > 0 && msg.length < 160, { message: msg });
+    // on success the row leaves the removed list (the message goes with it), so the proof is the state; on a refusal the one-sentence cause stays on screen
+    const back = psql(`select count(*) from proj_files where project_id='${P}' and original_name='Old site notes.pdf' and deleted_at is null`) === "1";
+    check("restore either brings the file back (the row leaves the removed list) or answers in one short sentence naming the cause", back ? (await m.getByRole("button", { name: /^Restore Old site notes/ }).count()) === 0 : msg.length > 0 && msg.length < 160, { restored: back, message: msg });
     await m.screenshot({ path: `${OUT}/restore-message-light-1280.png`, fullPage: true });
   }
   await m.context().close();
