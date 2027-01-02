@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { OsBadge } from "@/components/os/pills";
 import { Muted, Panel } from "@/components/projects/parts";
+import { SiteFilesPanel } from "@/components/projects/site/site-files";
 import { ActivityDialog, ApplyProjectDateDialog, ClearStartDialog, CrewDialog, PreviewBriefingDialog, QuickAddActivitiesDialog, ReadinessDialog, RecordStartDialog, RemoveShipmentDialog, ShipmentDialog } from "@/components/projects/site/site-forms";
 import type { Option } from "@/components/projects/delivery/delivery-forms";
 import { barPosition, timelineScale, type TimelineScale } from "@/lib/projects/delivery-plan/insights";
@@ -43,6 +44,8 @@ function ActivityRow({ a, projectId, schedule, canEdit, members, briefing }: { a
           <StateBadge state={a.state} />
           {canEdit ? <><CrewDialog projectId={projectId} activity={a} members={members} /><PreviewBriefingDialog projectId={projectId} activity={a} members={members} tz={schedule.tz} /><ReadinessDialog projectId={projectId} activity={a} /><ActivityDialog projectId={projectId} activity={a} members={members} tz={schedule.tz} />
             {briefing?.phase?.phase === "started" ? <ClearStartDialog projectId={projectId} activity={a} /> : <RecordStartDialog projectId={projectId} activity={a} />}</> : null}
+          {canEdit && a.crew.some((c) => members.find((m) => m.id === c.user_id)?.siteOnly) ? <SiteFilesPanel projectId={projectId} activityId={a.id} finished={false}
+            people={a.crew.filter((c) => members.find((m) => m.id === c.user_id)?.siteOnly).map((c) => ({ userId: c.user_id, name: crewName(c) }))} /> : null}
         </div>
       </div>
       {canEdit && briefing && briefing.gaps.length > 0 ? (

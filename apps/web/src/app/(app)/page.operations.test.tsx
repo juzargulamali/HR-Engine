@@ -11,6 +11,7 @@ import type { Overview, OverviewProject } from "@/lib/operations/model";
  * My Day and Operations: the summary is shown only to someone with Operations access; what they can act on joins the one attention list without a second
  * row for the same handover; a Project Manager sees their booking review as their own item; a failed Operations read says so.
  */
+vi.mock("@/components/my-day/shared-files-card", () => ({ SharedFilesCard: () => null }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/log", () => ({ logServerError: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/", redirect: vi.fn() }));

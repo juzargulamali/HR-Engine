@@ -212,3 +212,45 @@ describe("private record files in Microsoft: one server decision, exact revision
     void PNG;
   });
 });
+
+// ---- Group 1 journeys (D1 to D3): scoped users across companies, a saved and an unused receipt, an issued commercial document. The Microsoft side is the in-memory drive; the person's rights are the `authority` each call supplies. ----
+describe("scoped journeys across companies (simulated Microsoft-only mode)", () => {
+  const REC = "hr_receipt" as Family, COM = "commercial_original" as Family;
+  const open = (w: ReturnType<typeof world>, family: Family, authority: () => Promise<FamilyAuthority>, record: string) => openPrivate(w.deps, { family, actorId: ACTOR, authority, recordId: record, destination: () => true });
+  it("J1. an authorised financial receipt: the accountant of ONE company opens it; the same person scoped to another company, an unscoped colleague and a person whose scope was removed do not; each scope is removed independently", async () => {
+    const w = world(); const RA = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1", RB = "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2";
+    expect((await upload(w, PDF("receipt-a"), SUB1, RA, { family: REC, authority: allow(CO) })).fin?.ok).toBe(true);
+    expect((await upload(w, PDF("receipt-b"), SUB2, RB, { family: REC, authority: allow(CO) })).fin?.ok).toBe(true);
+    expect((await open(w, REC, allow(CO), RA)).ok).toBe(true);
+    expect(await open(w, REC, allow(CO2), RA)).toMatchObject({ ok: false, code: "moved" });      // scoped to the other company: the reference is not that company's
+    expect(await open(w, REC, deny("denied"), RA)).toMatchObject({ ok: false, code: "denied" });  // an unscoped colleague
+    // removing the scope removes access to EVERY receipt of that company at the next request, and nothing else
+    let scoped = true; const live = () => (scoped ? allow(CO)() : deny("denied")());
+    expect((await open(w, REC, live, RB)).ok).toBe(true); scoped = false;
+    expect(await open(w, REC, live, RB)).toMatchObject({ ok: false, code: "denied" }); expect(await open(w, REC, live, RA)).toMatchObject({ ok: false, code: "denied" });
+    expect((await open(w, REC, allow(CO), RA)).ok).toBe(true);                                       // the other holders of that scope are untouched
+    expect(w.drives.commercial.bytesRelayedThroughServer).toBe(0);                                   // HR receipts never touch the commercial drive
+  });
+  it("J2. a SAVED receipt stays current; an UNUSED one (the claim line failed) is removed from being current by the authorised person and is never a repeat; nothing is deleted in Microsoft", async () => {
+    const w = world(); const SAVED = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3", UNUSED = "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4";
+    const a = await upload(w, PDF("saved"), SUB1, SAVED, { family: REC }); const b = await upload(w, PDF("unused"), SUB2, UNUSED, { family: REC });
+    expect(a.fin?.ok && b.fin?.ok).toBe(true);
+    expect(await removePrivate(w.deps, { family: REC, actorId: ACTOR, authority: deny("denied"), recordId: UNUSED })).toMatchObject({ ok: false });      // a person without the scope cannot clean up
+    expect(await removePrivate(w.deps, { family: REC, actorId: ACTOR, authority: allow(), recordId: UNUSED })).toEqual({ ok: true });
+    expect(await open(w, REC, allow(), UNUSED)).toMatchObject({ ok: false, code: "no_file" });
+    expect((await open(w, REC, allow(), SAVED)).ok).toBe(true);
+    const rows = w.refs.rows.filter((r) => r.family === REC); expect(rows.map((r) => r.state).sort()).toEqual(["confirmed", "removed"]);
+    for (const r of rows) expect(await w.drives.hr.getItem(r.item_id)).not.toBeNull();             // the bytes are still there; only the reference moved
+    // a repeat of the unused attempt is not accepted as "the receipt that was saved"
+    expect(w.refs.rows.find((r) => r.record_id === UNUSED)!.state).toBe("removed");
+  });
+  it("J3. an issued commercial document lives only in the commercial library: the issuing company's commercial scope opens it; HR scope-holders, other companies and a removed scope do not", async () => {
+    const w = world(); const Q = "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5";
+    expect((await upload(w, PDF("issued-quote"), SUB1, Q, { family: COM, authority: allow(CO) })).fin?.ok).toBe(true);
+    expect(w.refs.rows.find((r) => r.record_id === Q)).toMatchObject({ drive_ref: "drive-com", family: COM });       // the commercial library, not HR
+    expect((await open(w, COM, allow(CO), Q)).ok).toBe(true);
+    expect(await open(w, COM, allow(CO2), Q)).toMatchObject({ ok: false, code: "moved" });
+    expect(await open(w, COM, deny("denied"), Q)).toMatchObject({ ok: false, code: "denied" });
+    expect(await open(w, REC, allow(CO), Q)).toMatchObject({ ok: false });                           // an HR family can never resolve a commercial record
+  });
+});

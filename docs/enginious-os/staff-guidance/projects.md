@@ -1081,3 +1081,65 @@ While you review a submitted version of a Protected output, a note appears if a 
 1. Open the task or the Tracker and look at the version awaiting your decision. A note says Working has a newer observed revision and when it was seen, or that this could not be checked or is not known.
 2. Decide on the submitted version as usual (approve, reject or ask a question). The note changes nothing and does not block the decision.
 3. To see a fresher reading, press Check now on the files, then reload. If the newer file should be reviewed, ask for it to be submitted as a new version.
+
+## Let a colleague from another company work on a project's files
+- id: projects-files-colleagues
+- area: projects
+- status: published
+- keywords: colleague from another company; share project files with a colleague; add someone to project files; let someone open project files; file access another company; stop someone working on files
+- links: Projects -> /projects
+- screens: /projects/[id]/documents; /
+
+The project's manager can let an active colleague from any company open and add working files for this project. It gives no other access: the colleague does not see the team, tasks, budget or chat.
+
+1. Open the project, then the Documents tab.
+2. In Colleagues working on files, type at least two letters of the colleague's name under Add a colleague and press Find. The list shows each match with their company.
+3. Press Add beside the right person.
+4. To stop them, press Stop beside their name. They can no longer open the files from their next click. On a finished project you can still stop someone, but not add anyone.
+
+The colleague finds the project's files on My Day under Files shared with you. They press Open to view a file, and Add from the working folder to put a file they saved there into the project. They cannot remove or restore files.
+
+## Remove a project file and bring it back
+- id: projects-files-remove-restore
+- area: projects
+- status: published
+- keywords: remove a project file; delete a project file; restore a removed file; bring back a file; removed files; cannot remove file; file is in use
+- links: Projects -> /projects
+- screens: /projects/[id]/documents
+
+Only the project's manager removes files. Press Remove on a file: the page first checks what it is used for. A file used by a plan or as completion evidence cannot be removed and the page says what uses it. A removed file is kept and appears under Removed files, where the manager can press Restore while the project is open.
+
+1. Open the project's Documents tab and press Remove beside the file.
+2. Read what the page says, then press Confirm remove, or Keep to leave it.
+3. To bring a file back, press Restore under Removed files. If the file is gone or has moved in Microsoft 365, the page says so and nothing is restored.
+
+
+## Choose the files a site-only technician can open
+- id: projects-files-site-technician
+- area: projects
+- status: published
+- keywords: site only technician files; which files can the technician open; site crew files; technician view only; site file access expires
+- links: Projects -> /projects
+- screens: /projects/[id]/plan; /site-assignments; /
+
+A site-only technician opens only the working files the project's manager picks for that assignment. They can view them, not change or remove them. Access starts when the assignment starts (not when you press Save) and ends when it ends, or earlier if you withdraw it.
+
+1. Open the project's Plan and find the site activity with the crew.
+2. Press Files for site-only crew, tick up to 20 files for each person and press Save.
+3. The technician sees the short list on My Day under Files shared with you once the assignment has started, each with the time access ends. Before the start, or if the start time is not known, nothing is shown.
+4. To take a file away, untick it and save. Saving never changes when the other files end: each keeps its own end time (an ended one stays ended). If someone took a file away in another tab, your Save says the files changed since the screen was opened: reload and choose again. On a finished project you can only take files away. A file withdrawn or expired does not come back when the project is reopened.
+
+## Share a file with someone outside the company
+- id: projects-files-share-outside
+- area: projects
+- status: published
+- keywords: share a file outside the company; send a file to a client; external sharing; end sharing; link for a client
+- links: Projects -> /projects
+- screens: /projects/[id]/documents
+
+Outside sharing is off unless the company has switched it on, and only the project's manager, or a Sales employee the manager has allowed, sees it. One file goes to one named person, view only, for 7 days, as a copy of the version saved at that moment.
+
+1. Open the project's Documents tab, choose the file under Share a file outside the company and type the person's e-mail address.
+2. Press Review, read who can open what and until when, then press Share. The link is shown once: send it to that person. If that person can already view this same version, the page says so with the date it ends and sends nothing new; the link is not shown again, and the end date is not moved.
+3. If the page says it could not confirm whether the file was shared, press Try again. It finishes or removes what was started and never sends a second invitation.
+4. To stop sharing, press End sharing beside the entry in the history. The message says when the same person still has another link to this file, because ending one link does not end the others: end each one to stop all of their access. An entry that says the link removal is waiting has ended here, but Microsoft has not confirmed the removal yet. A file can have up to ten current shares; ended or expired ones do not count.

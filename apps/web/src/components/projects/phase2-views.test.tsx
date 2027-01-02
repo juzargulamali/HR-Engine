@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+vi.mock("@/lib/actions/projectFileGovernance", () => ({ getSiteFileChoices: vi.fn(), selectSiteFiles: vi.fn() }));
 vi.mock("@/components/fm2/reviewer-notice-slot", () => ({ Fm2ReviewerNoticeSlot: () => null }));
 vi.mock("@/lib/actions/fileWorkspace", () => ({ getEvidenceView: async () => ({ state: "none" }), recheckEvidence: async () => ({ ok: true, message: "" }) }));
 vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...(rest as Record<string, unknown>)}>{children}</a> }));

@@ -8,6 +8,7 @@ import { failing, fakeSupabase, rows, type FakeResult } from "@/test/fake-supaba
 /**
  * My Day: "My work today", "Needs me" and "Waiting on others". Every source is read on its own: a source that fails is its own error row and the others still list.
  */
+vi.mock("@/components/my-day/shared-files-card", () => ({ SharedFilesCard: () => null }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/log", () => ({ logServerError: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/", redirect: vi.fn() }));

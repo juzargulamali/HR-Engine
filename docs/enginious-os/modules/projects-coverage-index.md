@@ -528,3 +528,7 @@ Shown only when the company's Microsoft file management is ON (`file_cloud_enabl
 ## Expenses (Round B, local proposal, 30 December 2026)
 
 Expense screens, controls and actions (EXP-01 to EXP-27), including the project "Add expense" link and the employee costs panel on project budgets, are indexed once, in [`expenses-and-reimbursements.md`](./expenses-and-reimbursements.md); they are not counted in this file's totals. Local proposal.
+
+## Microsoft 365 file governance (rows 132 to 134, local proposal, 1 January 2027)
+
+The two manager panels on the Documents tab (Colleagues working on files, Removed files), the changed Remove control and the finished-project freeze are indexed once, in [`m365-file-governance-and-migration.md`](./m365-file-governance-and-migration.md) sections 2 and 8; they are not counted in this file's totals. Local proposal.

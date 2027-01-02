@@ -660,3 +660,6 @@ Hire (contract notice and probation recorded) → resignation or confidential te
 ## Expenses (Round B, draft PR #153, 30 December 2026)
 
 Flow: enter, payer confirms (delegated only), purpose check, Finance clears (an authorised approver first when no approved budget covers it), then payroll or a direct reimbursement recorded with proof; linked once into project final expenses. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.
+
+## Microsoft 365 project files: assign, select, remove, restore, complete (rows 132 to 134; LOCAL proposal, 2027-01-01)
+1. The manager adds a colleague (any company) to the project's files, or picks up to 20 files for a site technician's assignment. 2. Members work on files as before. 3. The manager removes a file after the impact check; the file is kept, its outside shares and technician selections end. 4. The manager restores it while the project is open, if the Microsoft item is still present in the project folder; otherwise the page says missing, moved, denied or unreadable. 5. When the project is completed, files stay viewable and downloadable and take no new file. Detail and sources: `modules/m365-file-governance-and-migration.md`.

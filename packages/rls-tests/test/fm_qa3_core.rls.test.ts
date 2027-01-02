@@ -147,10 +147,15 @@ describe("QA3 CORE: stop on a broken dependency, use current evidence at the mov
   // ===== 2a. documentation re-confirmation ===========================================================================================================================
   const reqItem = async (P: string, cat: string, label: string, stage = "delivery", outcome = "") =>
     (await w.admin<{ id: string }>(`insert into fm2_items (company_id, scope_kind, scope_id, category, label, stage, created_by${outcome ? ", outcome, outcome_reason" : ""}) values ('${w.CO}', 'project', '${P}', '${cat}', '${label}', '${stage}', '${U().pm}'${outcome ? `, '${outcome}', 'none for this job'` : ""}) returning id`))[0]!.id;
+  // D8: a completed project takes no new file, whatever the folder move is doing. These scenarios need a file attached to the requirement, so the attach is arranged BEFORE completion: the project is
+  // opened for that one step and completed again (a reopen and complete), and the separate test "fresh writes are refused while the move waits" (m365-file-governance) proves the refusal itself.
   const cloudAttach = async (P: string, item: string, driveItem: string, rev: string, name = "f.mp4") => {
     const wsP = (await wsOf("project", P))!.id as string;
+    const st = (await w.admin(`select status from proj_projects where id = '${P}'`))[0]!.status as string;
+    if (st === "completed") await w.admin(`update proj_projects set status = 'in_progress' where id = '${P}'`);
     const f = await w.srv<string>(`proj_cloud_file_record('${U().eng}', '${wsP}', '${driveItem}', '${rev}', 'etag', '${name}', 1000, 'video/mp4', 'selected')`);
     await w.admin(`update fm2_items set proj_file_id = '${f}' where id = '${item}'`);
+    if (st === "completed") await w.admin(`update proj_projects set status = 'completed' where id = '${P}'`);
     return { wsP, f };
   };
   const observe = (wsP: string, driveItem: string, version: string | null, state = "matched", at = "now() - interval '1 minute'") => w.admin(`insert into file_item_refs (workspace_id, drive_item_id, purpose, observed_name, observed_version, state, recorded_by, observed_at) values ('${wsP}', '${driveItem}', 'working_file', 'v.mp4', ${version ? `'${version}'` : "null"}, '${state}', '${U().eng}', ${at})
@@ -199,6 +204,16 @@ describe("QA3 CORE: stop on a broken dependency, use current evidence at the mov
 
   const CONF = { access_boundary: true, active_editing: true, linked_media: true, documents: true };
   const confirmNow = (tid: string) => w.srv(`fm1_transition_confirm('${U().pm}', '${tid}', '${JSON.stringify(CONF)}'::jsonb)`);
+
+  it("D8. fresh writes are refused while the move to Completed waits for its review; reads, the gate and the evidence already attached stay", async () => {
+    const m = await atCompletion("RZ"); state.user = U().pm;
+    const a = await reqItem(m.P, "final_export", "Export A"); await cloudAttach(m.P, a, "cloud-dz", "r1", "a.mp4");                 // arranged before completion (reopen and complete)
+    expect(await gate(m.P)).toMatchObject({ state: "unchecked", unchecked: 1 });                                                  // the gate still reads
+    const wsP = (await wsOf("project", m.P))!.id as string;
+    await expect(w.srv(`proj_cloud_file_record('${U().eng}', '${wsP}', 'cloud-dz-new', 'r1', 'etag', 'fresh.mp4', 1000, 'video/mp4', 'selected')`)).rejects.toThrow(/read-only/);   // a fresh write is refused
+    expect(await gate(m.P)).toMatchObject({ state: "unchecked", unchecked: 1 });                                                  // and nothing changed
+    expect((await w.admin(`select state from fm1_transitions where id = '${m.tid}'`))[0]!.state).toBe("planned");
+  });
 
   it("R3 (QA4). replacing the attached file on the SAME requirement with a different unchecked file needs a fresh review before any move; unchanged evidence proceeds once", async () => {
     const m = await atCompletion("RF"); state.user = U().pm;
