@@ -1,4 +1,5 @@
 import { FilterForm, FilterResults, FilterScope } from "@/components/workspace/filter-form";
+import { OwnFinishPanel } from "./own-finish-panel";
 import { LoadError } from "@/components/workspace/states";
 import Link from "next/link";
 import { canManageAttendance, isWeekend, getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
@@ -81,6 +82,7 @@ export default async function AttendancePage({
           <h1 className="text-2xl font-semibold">My Attendance</h1>
           <p className="text-muted-foreground">HR fills this in daily — this is a read-only view of your record.</p>
         </div>
+        {await OwnFinishPanel({ supabase })}
         {companyIdParam ? <p role="status" className="text-sm" data-testid="company-notice">The company in this link is not one you manage attendance for. This is your own record.</p> : null}
         {/* A failed read is not "No attendance recorded yet". */}
         {recordsError ? <LoadError what="your attendance record" retryHref="/attendance" /> : (
@@ -495,6 +497,8 @@ export default async function AttendancePage({
         </div>
         <AutoRefresh generatedAt={generatedAt} timeZone={timeZone} intervalSeconds={30} />
       </div>
+
+      {await OwnFinishPanel({ supabase })}
 
       <CompanyChooser companies={manageableCompanies} selectedId={companyId} basePath="/attendance" param="companyId" keep={keep} remember={chosen.remember} />
       {chosen.refused ? <CompanyNotice refused shown={company.legal_name} what="its register" /> : null}

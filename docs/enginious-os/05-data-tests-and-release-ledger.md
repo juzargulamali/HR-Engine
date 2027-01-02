@@ -374,6 +374,20 @@ Module roles of these personas in the Sales, Projects and Budget seeds are as de
 * Follow-up correction (2027-01-01): the register's reasons are per person; focused unit tests and a signed-in local journey at 1440 and 390 px.
 * Not checked: Firefox, WebKit, Safari, physical phones, a screen reader, hosted speed and acceptance.
 
+## Signature pull request 154: merged and live (recorded 1 January 2027)
+* Merged to `main` as `d035b26c7c00d6bfaedd88e5191e350586f2543c` (tree `3522332fe11f59fe1c2ebfcf9832f99c8f4a92eb`). This replaces the "draft" wording above for that pull request; those lines are kept as history.
+* Main CI run 53115819553 passed on attempt 1. Vercel Production completed 08:57 UTC on 1 January 2027; the live release endpoint served the merge commit with `privateFieldReader` and `birthDateCompareAndSet` true. No migration. Recorded from the session that verified it; not checked again.
+
+## Approvals and alerts simplification: candidate pending independent review (facts kept apart)
+* Merged: **no** (branch `claude/approvals-alerts-operational-simplification` from `d035b26c`, proposed for a draft pull request). Required CI: recorded on the pull request, not here. Hosted database: **no SQL**. Production: **unchanged**.
+* **Install hold:** merging deploys the web build, which calls functions these rows add. Install and verify rows 128 to 131 first (preflight `00`, preservation `05`, the four migrations in order, verify `20`; `30` previews and `40` applies the alert move, owner's choice; `90` pauses the new actions and `91` resumes them). The old build works on the new database.
+* Rows 128 to 131 (`20270126004000` to `…4300`) are provisional and **not installed**. Rows 120 to 127 are reserved by other work and unused here; these files were rehearsed directly on a row 119 database. If reserved rows are installed later they must be checked against these files first (the functions restated here must not be replaced by an older body).
+* Independent QA on the draft (1 January 2027) found two payment paths, the waiting and counted actions, and temporary HR cover over the only HR person's leave; corrected in rows 130 and 131 and the web build. Re-review pending. A repayment route chosen after a reversal cannot be changed on screen; a direct repayment found unpaid returns to payroll. 2 January 2027: every claim an approved final settlement includes is now paid no other way, and reopening a version holds its claims until independent Finance confirms (row 131; this closes the item previously open for the owner). Later the same day, after a second independent QA: claims are named by description and reference, an older reopener is no longer excluded once their version was settled as unpaid, and a wrong paid or unpaid answer can be corrected by two Finance people (row 131).
+* Settlement cutover: run `approvals_alerts_25_settlement_overlap_readonly.sql` before and after installing. A claim listed as also on payroll or also recorded paid is reconciled by the owner against bank records; OS does not know what a bank did. Until rows 128 to 131 are installed, the earlier behaviour (a settled claim can still reach payroll) remains on the hosted database.
+* Before release: the current build has not been run against the new database; prove that locally or cut over with no old-build writes.
+* Local evidence: `modules/approvals-and-alerts.md` section 4.
+* Resolves the open decision above about a change that moves both title and pay: row 130 offers it to the Finance checker.
+
 ## D. Current-state snapshot (at `551f615`)
 
 * **Built and merged:** HR core, Recovery Leave windows (scheduler activation deferred by owner decision; hosted status `Unverified`), Sales & CRM, Projects & Tasks, Inventory (including cross-company receiving and location versus ownership), Project Budget & Expenses, People & Access with grant rules, My Day with the attention count, the launch-refinement correctness, usability and dispatch/return packages. Module detail in `01-overview-and-modules.md`.

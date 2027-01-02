@@ -125,3 +125,58 @@ export async function recordSettlementMethodValidation(_prev: SettlementActionSt
   revalidatePath(`/employees/${d.employeeId}`);
   return { error: null, ok: "Validation recorded. Statements now show the reviewer and the rule version beside the figure." };
 }
+
+const answerSchema = z.object({ employeeId: uuid, statementId: uuid, claimId: uuid, answer: z.enum(["paid", "unpaid", "unsure"], { message: "Choose yes, no or unsure." }), note: text(500) });
+const ANSWERED = { paid: "Recorded as paid. It stays out of every payment.", unpaid: "Recorded as not paid. It can now be paid once, by payroll or a new settlement version.", unsure: "Recorded as unsure. Payment stays held until Finance answers yes or no." } as const;
+
+export async function answerSettlementPayment(_prev: SettlementActionState, formData: FormData): Promise<SettlementActionState> {
+  const values = typed(formData);
+  const parsed = answerSchema.safeParse(values);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check what you entered.", values };
+  const supabase = await createClient();
+  const { error } = await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ error: { message: string; code?: string } | null }> }).rpc("final_settlement_payment_answer", {
+    p_statement_id: parsed.data.statementId, p_claim_id: parsed.data.claimId, p_answer: parsed.data.answer, p_note: parsed.data.note || null,
+  });
+  // read again either way: someone else may have answered, and a lost reply must show what was saved
+  revalidatePath(`/employees/${parsed.data.employeeId}`);
+  if (error) {
+    const own = error.code === "22023" ? plainMessage(error.message) : plain(error, "We couldn't confirm the answer was recorded. Reload and check before trying again.");
+    return { error: own, values };
+  }
+  revalidatePath("/approvals");
+  revalidatePath("/reimbursements");
+  return { error: null, ok: ANSWERED[parsed.data.answer] };
+}
+
+const raiseSchema = z.object({ employeeId: uuid, answerId: uuid, reason: text(500), evidence: text(500) });
+const reviewSchema = z.object({ employeeId: uuid, correctionId: uuid, outcome: z.enum(["verified", "rejected", "unsure"], { message: "Choose verify, reject or keep held." }), note: text(500), reconciliation: text(500) });
+const REVIEWED = { verified: "Verified. The corrected answer is now the one in force.", rejected: "Rejected. The earlier answer stays in force.", unsure: "Kept held. It can be finished later." } as const;
+
+/** One database call, then the page is read again either way, so a lost reply shows what was saved. */
+async function correction(name: string, args: Record<string, unknown>, employeeId: string, values: Record<string, string>, ok: string): Promise<SettlementActionState> {
+  const supabase = await createClient();
+  const { error } = await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ error: { message: string; code?: string } | null }> }).rpc(name, args);
+  revalidatePath(`/employees/${employeeId}`);
+  if (error) {
+    return { error: error.code === "22023" ? plainMessage(error.message) : plain(error, "We couldn't confirm that was recorded. Reload and check before trying again."), values };
+  }
+  revalidatePath("/approvals");
+  revalidatePath("/reimbursements");
+  return { error: null, ok };
+}
+
+export async function raiseSettlementCorrection(_prev: SettlementActionState, formData: FormData): Promise<SettlementActionState> {
+  const values = typed(formData);
+  const parsed = raiseSchema.safeParse(values);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check what you entered.", values };
+  return correction("final_settlement_correction_raise", { p_answer_id: parsed.data.answerId, p_reason: parsed.data.reason, p_evidence: parsed.data.evidence }, parsed.data.employeeId, values,
+    "Correction raised. The claim is held until a second Finance person checks it.");
+}
+
+export async function reviewSettlementCorrection(_prev: SettlementActionState, formData: FormData): Promise<SettlementActionState> {
+  const values = typed(formData);
+  const parsed = reviewSchema.safeParse(values);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check what you entered.", values };
+  return correction("final_settlement_correction_review", { p_correction_id: parsed.data.correctionId, p_outcome: parsed.data.outcome, p_note: parsed.data.note, p_reconciliation: parsed.data.reconciliation || null },
+    parsed.data.employeeId, values, REVIEWED[parsed.data.outcome]);
+}

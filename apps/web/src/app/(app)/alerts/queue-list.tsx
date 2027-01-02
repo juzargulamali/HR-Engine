@@ -23,12 +23,12 @@ export function dueText(i: QueueItem): string | null {
  * One queue section as readable stacked rows (no table, so nothing scrolls sideways on a phone): the employee and company first, the issue, the date and status, who acts next, and one
  * direct action. `empty` is shown only for a successful read with nothing in the section; a failed read never reaches this component as "no items".
  */
-export function QueueList({ title, hint, items, empty, tone, from }: { title: string; hint?: React.ReactNode; items: readonly QueueItem[]; empty: string | null; tone: QueueState; from: string }) {
+export function QueueList({ title, hint, items, empty, tone, from, review, total }: { total?: number; title: string; hint?: React.ReactNode; items: readonly QueueItem[]; empty: string | null; tone: QueueState; from: string; review?: Readonly<Record<string, React.ReactNode>> }) {
   return (
     <section aria-labelledby={`q-${tone}`} className="space-y-3" data-testid={`queue-${tone}`}>
       <div className="flex flex-wrap items-center gap-2">
         <h2 id={`q-${tone}`} className="text-lg font-semibold">{title}</h2>
-        <OsBadge tone={STATE_TONE[tone]}>{items.length}</OsBadge>
+        <OsBadge tone={STATE_TONE[tone]}>{total ?? items.length}</OsBadge>
         {hint}
       </div>
       {items.length === 0 ? (
@@ -55,8 +55,9 @@ export function QueueList({ title, hint, items, empty, tone, from }: { title: st
               ) : null}
               <p className="text-sm text-muted-foreground">Acts next: {i.actsNext}</p>
               <div className="flex flex-wrap items-start gap-3 pt-1">
-                <Link href={withFrom(i.href, from)} className={buttonVariants({ size: "sm" })} data-testid={`queue-action-${i.key}`}>{i.actionLabel}</Link>
-                {i.canAcknowledge && isAcknowledgeable(i.kind) ? <AcknowledgeItemForm kind={i.kind} sourceId={i.sourceId} sourceDate={i.sourceDate ?? ""} employeeId={i.employeeId} /> : null}
+                {review?.[i.key] ?? null}
+                <Link href={withFrom(i.href, from)} className={buttonVariants({ size: "sm", variant: review?.[i.key] ? "outline" : undefined })} data-testid={`queue-action-${i.key}`}>{i.actionLabel}</Link>
+                {i.canAcknowledge && isAcknowledgeable(i.kind) ? <AcknowledgeItemForm kind={i.kind} sourceId={i.sourceId} alsoIds={i.alsoIds} sourceDate={i.sourceDate ?? ""} employeeId={i.employeeId} /> : null}
               </div>
             </li>
           ))}

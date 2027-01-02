@@ -129,12 +129,12 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "waiting on me",
       "needs me"
     ],
-    "summary": "Decisions that are waiting for you are listed on the Approvals page under For me. My requests shows what you sent that is still waiting, with who has it. Reviewed shows decisions you made on this page's lists; payroll and expense decisions are kept on the record itself. Review next jumps to the first waiting decision.",
+    "summary": "Decisions that are waiting for you are listed on the Approvals page under For me, and the number on the page, in the menu and on My Day counts those only. Waiting on others shows what you oversee that someone else has to act on, with what is done, who has it and what follows. My requests shows what you sent that is still waiting, with who has it. Reviewed shows decisions you made on this page's lists; payroll and expense decisions are kept on the record itself. Review next jumps to the first waiting decision.",
     "steps": [
       "Open Approvals from the menu or from My Day.",
-      "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
-      "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim. Expenses waiting for you are listed separately under Expenses: open one to decide it on its own page; returning or rejecting needs a reason.",
-      "Under a leave request you may see lines about advance leave, a shortfall, or a balance HR has not confirmed yet. Read them before you decide. A request that includes advance Annual Leave or a Recovery Leave exception says when it is waiting for HR: the manager presses Confirm cover and HR then makes the final decision.",
+      "If the person cancels a request before you decide, it leaves your list; pressing Approve or Reject on an open page changes nothing and says it was cancelled. A claim with no expense on it cannot be approved: reject it or ask for a new one.",
+      "Expenses waiting for you are listed under Expenses: open one to decide it; returning or rejecting needs a reason. Under a leave request, read the lines about advance leave, a shortfall or an unconfirmed balance; a request that needs HR says so, and the manager presses Confirm cover.",
+      "A reporting manager may be sent a colleague's finish time for a forgotten clock-out: Approve or Return it. Where you may both check hours and decide a Recovery Leave day, Verify & Approve records both. HR can decide an ordinary leave request that has waited too long, saying what they confirmed; the first decision counts. If the only HR person's own leave cannot be moved, it says who can set that up. Temporary HR access lets that person move it to the other CEO or CTO, not decide it.",
       "When they concern you, the page also shows balance or attendance corrections to confirm or question, pay terms to authorise (CEO or CTO) and corrected last days. Each change shows the values before and after, and whether it has taken effect. Two more lists can appear on the page: Work recorded on approved leave, where a manager confirms how much of a leave day a team member really worked, and Corrections to a colleague's own record, for an HR or Finance colleague's own correction request. If a list could not load the page says so; that is not the same as nothing waiting."
     ],
     "links": [
@@ -859,7 +859,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Under Add expense choose Internal company or Project (tick The job is not listed if needed), add the receipt, date, amount, currency and what it was for, then press Submit. The line above the button says who gets it. Without a receipt, or for a company card, company bill or cash advance (which pay nothing to you), use More options. The date of a cost must fall within your employment: one from before your last day can be sent later, one dated after it is refused even if your account still works.",
       "For many receipts or a spreadsheet, press Several receipts or a spreadsheet. A name, payment method or file the screen cannot match waits for you to choose it in that row; the other rows can be sent. Send stops and shows you if anything changed since the preview. Files stay on your device, so choose them again if you come back later. An unfinished import is kept; press Discard to give it up (rows already sent stay). If it changed in another tab since the list was shown, nothing is removed: look at the latest version, then discard. If a file was uploaded but no expense uses it, Unused uploads lists it after an hour and removes it only when you press the button.",
       "My expenses shows the status and who it is with. A project cost is checked by the project manager and then Finance; an internal cost by your manager and then Finance. If it is returned, open it, fix what the reason asks and send it again. If someone else entered an expense you paid, open it and confirm it or send it back. A project manager or Finance can also enter a cost for someone who has left, dated while they were employed: under More options, type their exact name or employee number and press Find. Because that person cannot sign in, whoever entered it opens it, checks it with them and records how and when they confirmed; a different Finance person then clears it. Their access is not turned back on. If the date turns out to be outside their employment and neither they nor whoever entered it can act, Finance of the company who had no part in it sees Resolve expense instead: read the date message and, if the recorded dates are right, press Reject expense with a reason. If the dates are wrong, HR corrects them first. Nothing is paid, and the expense, receipt and history are kept. Once an expense is saved as a draft, the person it is for stays fixed: open the saved draft to finish it, or press Start a separate entry for someone else. If a Submit could not be confirmed, press it again: nothing is entered twice, and if what was saved differs or was returned, nothing is changed until you open the saved expense.",
-      "A cleared expense says where it stands on payroll, or that it was reimbursed directly with its proof; sent payroll is not proof of payment. Found something later? Use Add new evidence, or on a rejected expense send it again with the new evidence. Withdraw keeps the record. Claims sent before this change keep their old approval and Cancel claim; an older draft must be given a project or Internal company before sending.",
+      "A Finance employee's own straightforward expense can be approved in one step by their reporting manager who is a CEO or CTO. It is paid through payroll unless the claimant presses Pay directly instead: then they pay only those figures and record the reference and proof. The approver opens that proof and presses Confirm payment; only then is it paid. If the transfer failed or you are unsure, say so: it stays held and Finance checks it. If the bank then shows it was sent, attach that evidence; if the claimant cannot, the checking Finance person attaches it, then records it as paid. If the bank reverses a payment, Finance reports it, a second Finance person checks it, and one way of paying again is chosen. That choice holds: after payroll there is no direct payment, and after a direct repayment the claimant cannot give it back to payroll. If independent Finance finds that repayment was not paid, it returns to payroll. If the person is leaving, see Confirm what a leaver was already paid: one it includes is not paid another way. A cleared expense says where it stands on payroll, or that it was reimbursed directly with its proof; sent payroll is not proof of payment. Found something later? Use Add new evidence, or on a rejected expense send it again with the new evidence. Withdraw keeps the record. Claims sent before this change keep their old approval and Cancel claim; an older draft must be given a project or Internal company before sending.",
       "If you check or clear expenses: a divided cost shows you only your part. Finance cannot clear an expense they paid, entered, checked, split or converted; HR or Finance can authorise a global CEO or CTO as Finance cover for it. Whoever prepared it can still record or correct the exchange and project rates; it waits under Waiting for you as Record the rate. Outside an approved budget it goes to an authorised approver. If the page says it could not confirm a change, refresh and read the status first. In Reports & Statements, Reimbursements, a manager sees only the part of a divided cost they check, marked your part, and nothing where they check none. Totals keep money on a payroll run apart from direct reimbursements, company card, company bills and cash advances. Project Manager entering final expenses: on a line paid from an advance, Which receipt is this? asks you to pick the receipt entered for that purchase, or None of these for a separate purchase, so the project counts it once. Give each receipt its own line."
     ],
     "links": [
@@ -1136,7 +1136,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "pay history",
       "scheduled change"
     ],
-    "summary": "One form on the Employment tab (Change salary on Compensation opens it too). Today or earlier applies now; a later date is scheduled. Nobody changes their own job or pay. A salary or allowance raise or change first needs a CEO or CTO for all companies to authorise the exact amounts and date on Approvals, then Finance checks and applies it: nothing changes before both, and different amounts need a new authorisation.",
+    "summary": "One form on the Employment tab or Compensation. Today or earlier applies now; a later date is scheduled. Nobody changes their own job or pay. A salary or allowance raise or change first needs a CEO or CTO for all companies to authorise the exact amounts and date on Approvals, then another Finance colleague checks and applies it, also with a new title: nothing changes before both, and different amounts need a new authorisation.",
     "steps": [
       "Open the person and go to the Employment tab, or press Change salary on the Compensation tab.",
       "Enter the new job title and/or the new pay, and the date it takes effect.",
@@ -1248,9 +1248,9 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "Alerts is the HR work queue: contracts ending, probation reviews, document expiries, attendance exceptions, Recovery Leave alerts and AI suggestions waiting for a decision, in three groups: Needs action, Due soon and Acknowledged. Each row names the employee and company, what is wrong, its date and who acts next, with one button that opens the exact record. Mark as seen only records that you looked; the item stays until the record itself is fixed. Ends of employment cannot be marked.",
     "steps": [
       "Open Alerts and narrow it by company or type if you need to.",
-      "Press the button on a row. It opens the exact record: the renewal form, the Employment tab, or the register on that day.",
+      "Press the button on a row. It opens the exact record: the renewal form, the Employment tab, or the register on that day. On a working-time alert, Review shows that one incident without leaving the list, with the actions you may take; Close or Escape returns you to the same place.",
       "Fix the record there (renew the document, record the contract change, correct the attendance day), then use the link at the top of the page to return to the same company and filters.",
-      "If it cannot be fixed yet, an HR Admin presses Mark as seen. The item moves to Acknowledged and stays listed, with its link, until the record is fixed."
+      "If it cannot be fixed yet, an HR Admin presses Mark as seen. The item moves to Acknowledged and stays listed, with its link, until the record is fixed. Seen is not solved: when the records show that acknowledged alerts are already resolved, an HR Admin is offered Move resolved alerts to history; exactly the counted alerts move and the others stay."
     ],
     "links": [
       {
@@ -1363,6 +1363,33 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "screens": [
       "/attendance",
       "/alerts"
+    ]
+  },
+  {
+    "id": "people-own-finish-time",
+    "area": "people",
+    "title": "Send your own finish time (HR)",
+    "keywords": [
+      "my own clock out",
+      "i forgot to clock out",
+      "hr forgot to clock out",
+      "my finish time",
+      "own finish time"
+    ],
+    "summary": "An HR Admin cannot close their own shift. On the Attendance page, Your finish time lets you send the time you finished and why. Your reporting manager checks it; nothing changes until they approve.",
+    "steps": [
+      "Open Attendance and press Forgot to clock out under Your finish time.",
+      "Enter when you finished and what happened, then press Send for checking.",
+      "Follow it there or under Approvals, My requests. If it says approved but not applied, the reason is shown, and the approver presses Apply now once it is cleared."
+    ],
+    "links": [
+      {
+        "label": "Attendance register",
+        "href": "/attendance"
+      }
+    ],
+    "screens": [
+      "/attendance"
     ]
   },
   {
@@ -2439,6 +2466,35 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Finance, not the same person: read For Finance to check and the claims lists, then press Record Finance check. A claim on a payroll run that was sent is not proof of payment and is not added again.",
       "CEO or CTO, a third person: tick the sentence and press Approve as liability. It is refused while anything is withheld.",
       "If the record changes afterwards, the card says the version no longer matches: review is reopened and saving makes a new version. Earlier ones stay under Saved versions. Final salary, notice pay and other deductions are worked out by Finance outside OS."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      }
+    ],
+    "screens": [
+      "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-settlement-reimbursements",
+    "area": "people",
+    "title": "Confirm what a leaver was already paid",
+    "keywords": [
+      "already paid",
+      "finance needs to confirm payment",
+      "included in final settlement",
+      "reopened settlement",
+      "correct answer"
+    ],
+    "summary": "A reimbursement that an approved final settlement includes is paid no other way. If that version is reopened or replaced, the reimbursement is held until Finance says whether it was paid. Reopening does not mean it was unpaid.",
+    "steps": [
+      "While the version is approved it shows Included in final settlement. Payroll does not add it, and it cannot be paid directly or recorded as paid.",
+      "After a reopening it shows Finance needs to confirm payment. Finance of the company answers on the person's Compensation tab: not the person owed, and not whoever reopened a version still unanswered.",
+      "For each claim, named by what it was for and its reference, answer Yes, paid, No, unpaid (say what you checked) or Unsure. Yes keeps it out of every payment; no lets it be paid once; unsure keeps it held.",
+      "A wrong yes or no: under Payment answers, Correct answer. The claim is held until a different Finance person, who did not give that answer, verifies or rejects it. Records shown in the way are reconciled first.",
+      "If nobody can answer or check, a System Administrator gives another person the Finance role for that company."
     ],
     "links": [
       {

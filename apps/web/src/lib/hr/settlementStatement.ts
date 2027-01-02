@@ -20,6 +20,8 @@ export interface SettlementClaim {
   currency: string;
   status: string;
   run: { id: string; period_month: number; period_year: number; status: string; sent_at: string | null } | null;
+  /** Why a saved version lists it without adding it (database update 131). */
+  hold?: "paid" | "unconfirmed" | "other_settlement";
 }
 
 export interface SettlementLoan { id: string; loan_type: string; amount: number; currency: string; issued_date: string }
@@ -54,7 +56,7 @@ export interface SettlementFigures {
     rule_version: string | null;
   };
   eosb: { status: "figure" | "withheld" | "not_applicable"; amount: number | null; reviewer: string | null; rule_version: string | null; policy_version_no: string | null };
-  claims: { payable_amount: number | null; approved_not_on_run: SettlementClaim[]; included_not_sent: SettlementClaim[]; sent: SettlementClaim[]; unresolved: SettlementClaim[] };
+  claims: { payable_amount: number | null; approved_not_on_run: SettlementClaim[]; included_not_sent: SettlementClaim[]; sent: SettlementClaim[]; unresolved: SettlementClaim[]; held?: SettlementClaim[] };
   loans: { deduction_amount: number | null; other_currency: SettlementLoan[] };
   can_be_final: boolean;
   total: number | null;
@@ -172,3 +174,39 @@ export function nextStep(view: SettlementView): { action: "save" | "finance_chec
   }
   return { action: "none", message: "Approved as a liability. Payment is not tracked in OS." };
 }
+
+export const CLAIM_HOLD_TEXT: Record<string, string> = {
+  paid: "Paid with the final settlement (Finance confirmed)",
+  unconfirmed: "Finance needs to confirm payment",
+  other_settlement: "Included in final settlement",
+};
+
+/** What final_settlement_payment_checks returns: the reimbursements of reopened versions still awaiting Finance, the answers given and any corrections. */
+export interface SettlementClaimRef { claim_id: string; claim_date: string; amount: number; currency: string; version_no: number; description: string | null; can_view: boolean }
+export interface SettlementPaymentCheck extends SettlementClaimRef {
+  statement_id: string;
+  last_answer: "unsure" | null; last_note: string | null; last_by: string | null; last_at: string | null;
+  can_answer: boolean; reopened_by_you: boolean; finance_names: string | null; unpaid_blocked: string | null;
+}
+export interface SettlementPaymentAnswer extends SettlementClaimRef {
+  answer_id: string; answer: "paid" | "unpaid"; note: string | null; by: string | null; at: string;
+  by_correction: boolean; in_force: boolean; can_correct: boolean;
+}
+export interface SettlementCorrection extends SettlementClaimRef {
+  correction_id: string; prior_answer: "paid" | "unpaid"; proposed: "paid" | "unpaid"; reason: string; evidence: string;
+  raised_by: string | null; raised_at: string; answered_by: string | null; status: "waiting" | "verified" | "rejected";
+  reviews: { outcome: "verified" | "rejected" | "unsure"; note: string; reconciliation: string | null; by: string | null; at: string }[];
+  can_review: boolean; finance_names: string | null; blockers: { record: string; step: string; hard: boolean }[];
+}
+export interface SettlementPaymentChecks {
+  open: SettlementPaymentCheck[];
+  answered: SettlementPaymentAnswer[];
+  corrections: SettlementCorrection[];
+}
+export const isPaymentChecks = (v: unknown): v is SettlementPaymentChecks =>
+  !!v && Array.isArray((v as SettlementPaymentChecks).open) && Array.isArray((v as SettlementPaymentChecks).answered) && Array.isArray((v as SettlementPaymentChecks).corrections);
+
+/** Sums kept apart by currency, in words: nothing is converted. */
+export const totalsByCurrency = (rows: { amount: number; currency: string }[]) =>
+  Object.entries(rows.reduce<Record<string, number>>((t, r) => ({ ...t, [r.currency]: Math.round(((t[r.currency] ?? 0) + Number(r.amount)) * 1000) / 1000 }), {}))
+    .map(([currency, amount]) => money(amount, currency)).join(" and ");

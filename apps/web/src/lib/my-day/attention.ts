@@ -172,7 +172,7 @@ export function approvalCandidates(items: readonly PendingApprovalItem[], today:
     const tier = tierOf(a.dueDate, today);
     const starts = a.dueDate ? (a.dueDate === today ? "starts today" : `${a.dueDate < today ? "started" : "starts"} ${formatDate(a.dueDate)}`) : null;
     const when = [waitingAgeText(a.createdAt, now), starts].filter(Boolean).join(" · ");
-    return { key: `approval:${a.entityType}:${a.entityId}`, source: "approvals", icon: ClipboardCheck, title: a.title, what: "Waiting for your decision", ...(when ? { when } : {}), tier, at: a.dueDate && tier < 2 ? a.dueDate : a.createdAt, href: approvalHref(a) };
+    return { key: `approval:${a.entityType}:${a.entityId}`, source: "approvals", icon: ClipboardCheck, title: a.title, what: "Waiting for your decision", ...(when ? { when } : {}), tier, at: a.dueDate && tier < 2 ? a.dueDate : a.createdAt, href: a.href ?? approvalHref(a) };
   });
 }
 

@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
  * "Mark as seen". It records that HR looked at the item and nothing else: the issue is not resolved by it, and the item stays in the queue (as Acknowledged, with the same link) until the
  * record itself is fixed. The sentence under the button says so, so nobody mistakes it for a resolution.
  */
-export function AcknowledgeItemForm({ kind, sourceId, sourceDate, employeeId }: { kind: AcknowledgeableKind; sourceId: string; sourceDate: string; employeeId: string | null }) {
+export function AcknowledgeItemForm({ kind, sourceId, alsoIds = [], sourceDate, employeeId }: { kind: AcknowledgeableKind; sourceId: string; alsoIds?: string[]; sourceDate: string; employeeId: string | null }) {
   const [note, setNote] = useState("");
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -20,8 +20,11 @@ export function AcknowledgeItemForm({ kind, sourceId, sourceDate, employeeId }: 
       onSubmit={(e) => {
         e.preventDefault();
         startTransition(async () => {
-          const result = await acknowledgeQueueItem({ kind, sourceId, sourceDate, employeeId: employeeId ?? undefined, note });
-          setError(result.error);
+          for (const id of [sourceId, ...alsoIds]) {
+            const result = await acknowledgeQueueItem({ kind, sourceId: id, sourceDate, employeeId: employeeId ?? undefined, note });
+            setError(result.error);
+            if (result.error) break;
+          }
         });
       }}
     >

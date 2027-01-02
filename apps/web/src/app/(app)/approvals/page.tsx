@@ -40,11 +40,19 @@ import { leaveWaitingLines, parseLeaveWaitingState, type LeaveWaitingState } fro
 import { parsePayrollRunsToDecide, payrollTotalsText, type PayrollRunState } from "@/lib/payroll/run-state";
 import { leaveTypeLabel } from "@/lib/leave/type-label";
 import { dateText } from "@/lib/projects/format";
-import { ApprovalsHead, MyRequestsView, ReviewedView, approvalsSummary, approvalsTab } from "./views";
-import { advanceRecheckIsMine, hrLeaveIsMine, noticeIsMine, payFindingIsMine, personalCorrectionIsMine } from "./work";
+import { ApprovalsHead, MyRequestsView, ReviewedView, WaitingView, approvalsSummary, approvalsTab } from "./views";
+import { sectionActions } from "./my-actions";
+import { SimplificationSections } from "./simplification-sections";
+import { loadSimplification, simplificationFailed } from "@/lib/approvals/simplification";
 import { viewerTimeZone } from "@/lib/format/business-date";
 
 export const metadata = { title: "Approvals" };
+
+/** Completed and next steps of one card; the step that is open is the decision in front of the reader. */
+function StepLine({ chain }: { chain?: { done: string | null; then: string | null } }) {
+  if (!chain?.done && !chain?.then) return null;
+  return <p className="text-xs text-muted-foreground" data-testid="step-line">{chain.done ? `Done: ${chain.done}. ` : ""}Now: your decision.{chain.then ? ` After that: ${chain.then}.` : ""}</p>;
+}
 
 /** One line for a person whose Approve or Reject met a step that was no longer open (see DecisionButtons). */
 const UPDATED_NOTICE: Record<string, string> = {
@@ -75,6 +83,14 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   if (!session) return null;
 
   const supabase = await createClient();
+  if (tab === "waiting") {
+    return (
+      <div className="space-y-6">
+        <ApprovalsHead tab={tab} />
+        {session ? <WaitingView supabase={supabase} grants={session.grants ?? []} /> : null}
+      </div>
+    );
+  }
   if (tab !== "me") {
     return (
       <div className="space-y-6">
@@ -322,6 +338,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     }),
   );
   const blockerByRequest = new Map(blockerEntries);
+  // Which of these hours are still unverified and may be verified by this person in the same action as the decision (row 128).
+  const reviewFacts = windowRequests.length > 0
+    ? await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }> }).rpc("recovery_review_facts", { p_request_ids: windowRequests.map((r) => r.id) })
+    : { data: [], error: null };
+  track("Recovery Leave checks", reviewFacts.error && reviewFacts.error.code !== "PGRST202" && reviewFacts.error.code !== "42883" ? reviewFacts.error : null);
+  const verifyByRequest = new Map(((Array.isArray(reviewFacts.data) ? reviewFacts.data : []) as { request_id: string; revision: number; recorded_seconds: number; needs_verification: boolean; can_verify: boolean }[])
+    .filter((f) => f.needs_verification && f.can_verify).map((f) => [f.request_id, { revision: f.revision, recordedHours: formatHoursMinutes(Number(f.recorded_seconds)) }]));
 
   // Original hours for SELF-CLOCK requests of the previous (same-day) calculation: summed from the
   // employee's own clock segments for that local date — previously these showed a blank "—".
@@ -452,6 +475,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   // HR Batch 1 round 2 (owner answer 14): changes to approved leave (cancel, new dates, unused days) that this person decides, or that wait on HR.
   const leaveChanges = await loadLeaveChangesToActOn(supabase);
   const expenseQueue = await loadExpenseList(supabase, "expense_my_queue");
+  const simplification = await loadSimplification(supabase);
   track("expenses", expenseQueue === null ? { message: "failed" } : null);
 
   const requestById = new Map((requests ?? []).map((r) => [r.id, r]));
@@ -603,31 +627,30 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   // ---- One account of the page: what this person can act on, what else is shown, and what could not be read (see ./work.ts). ----
   const ok = <T extends { state: string }>(l: T | null): Extract<T, { state: "ok" }> | null => (l && l.state === "ok" ? (l as Extract<T, { state: "ok" }>) : null);
   const payChangeRows = (ok(payChanges)?.approvals ?? []).filter((a) => a.status === "waiting");
+  const taskActions = sectionActions({
+    payrollToDecide, roundA, personalCorrections, payChanges, leaveChanges, leaveWaitingOnHr, leaveSecondReviews, leavePayDifferences,
+    payrollSendExceptions, leaveAdvanceRechecks, recoveryCreditsWaiting, workOnLeave: workOnLeave ?? [], simplification,
+  }, session.userId);
+  // An expense offered with the manager's one-step approval is shown once, with that button, not again in the ordinary queue.
+  const oneStep = new Set(simplification.direct.state === "ok" ? simplification.direct.data.filter((c) => c.can_clear).map((c) => c.claim_id) : []);
+  const queueShown = (expenseQueue ?? []).filter((r) => !oneStep.has(r.claim_id));
+  // What has happened on each older card and what follows it. A read that fails leaves the line out and says so once; it never blocks a decision.
+  const cardIds = [...leaveApprovals, ...claimApprovals, ...timesheetApprovals, ...letterApprovals, ...recoveryApprovals].map((a) => a.id);
+  const chainRead = cardIds.length > 0
+    ? await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }> }).rpc("approval_chain", { p_ids: cardIds.slice(0, 500) })
+    : { data: {}, error: null };
+  if (chainRead.error && chainRead.error.code !== "PGRST202") logServerError({ route: "/approvals", operation: "load approval steps" }, chainRead.error);
+  const chains = (chainRead.data && typeof chainRead.data === "object" ? chainRead.data : {}) as Record<string, { done: string | null; then: string | null }>;
+
   const mineKeys = new Set<string>([
-    ...(expenseQueue ?? []).map((_, i) => `expense:${i}`),
+    ...(expenseQueue ?? []).map((r) => `expense:${r.claim_id}`),
     ...[...leaveApprovals, ...claimApprovals, ...timesheetApprovals, ...letterApprovals, ...recoveryApprovals].map((a) => `approval:${a.id}`),
-    ...(payrollToDecide ?? []).map((r) => `payroll:${r.run_id}`),
-    ...(ok(roundA.hrLeave)?.rows ?? []).map((r) => `approval:${r.approval_id}`),
-    ...(ok(roundA.exits)?.rows ?? []).filter((r) => r.prepared_by !== session.userId).map((r) => `exit:${r.id}`),
-    ...(ok(roundA.pay)?.rows ?? []).filter((r) => r.can_authorise === true).map((r) => `pay:${r.id}`),
-    ...payChangeRows.filter((a) => a.my_part === "approve").map((a) => `pay:${a.id}`),
-    ...(ok(roundA.gaps)?.rows ?? []).filter((g) => g.can_respond || g.can_resolve).map((g) => `gap:${g.id}`),
-    ...(ok(roundA.notices)?.rows ?? []).filter(noticeIsMine).map((n) => `change:${n.id}`),
-    ...(ok(personalCorrections)?.mine ?? []).filter(personalCorrectionIsMine).map((c) => `personal:${c.id}`),
-    ...(ok(leaveChanges)?.lists.toDecide ?? []).filter((r) => r.change.approvalId).map((r) => `approval:${r.change.approvalId}`),
-    ...(ok(leaveChanges)?.lists.forHr ?? []).map((r) => `leave-change:${r.change.id}`),
-    ...(ok(leaveWaitingOnHr)?.rows ?? []).filter(hrLeaveIsMine).map((r) => `hr-leave:${r.requestId}`),
-    ...(ok(leaveSecondReviews)?.rows ?? []).map((r) => `review:${r.requestId}:${r.kind}`),
-    ...(ok(leavePayDifferences)?.rows ?? []).filter(payFindingIsMine).map((f) => `finding:${f.findingId}`),
-    ...(payrollSendExceptions.state === "ok" ? payrollSendExceptions.rows : []).filter((r) => r.canDecide && r.status === "requested").map((r) => `exception:${r.exceptionId}`),
-    ...(ok(leaveAdvanceRechecks)?.rows ?? []).filter((r) => advanceRecheckIsMine(r.recheck.state)).map((r) => `recheck:${r.requestId}`),
-    ...(ok(recoveryCreditsWaiting)?.rows ?? []).map((r) => `recovery-review:${r.employeeId}`),
-    ...workToConfirm.map((r) => `work:${r.request_id}:${r.local_date}`),
+    ...taskActions.map((a) => a.key),
   ]);
   const waitingForMe = mineKeys.size;
   // A list of decisions that could not be read makes any total incomplete; a list of notices does not, but it still rules out an all-clear.
   const decisionListFailed =
-    failedReads.length > 0 ||
+    failedReads.length > 0 || simplificationFailed(simplification) ||
     [roundA.hrLeave, roundA.pay, roundA.exits, roundA.gaps, roundA.notices, roundA.overdue, personalCorrections, payChanges, leaveWaitingOnHr, leaveSecondReviews, leavePayDifferences, leaveChanges, leaveAdvanceRechecks, recoveryCreditsWaiting, payrollSendExceptions].some((l) => l?.state === "failed");
   const noticeListFailed = [executiveLeaveNotices, resignationNotices, recordNotices].some((l) => l.state === "failed");
   // Rows drawn for information, or waiting on someone else.
@@ -696,12 +719,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
       ) : null}
 
       {/* Corrections an HR or Finance colleague asked for on their own record: drawn only when this person has a part in one (or the read failed). */}
-      {expenseQueue && expenseQueue.length > 0 ? (
+      {queueShown.length > 0 ? (
         <Card data-testid="approvals-expenses">
           <CardHeader><CardTitle>Expenses</CardTitle></CardHeader>
-          <CardContent data-actionable><ExpenseCards rows={expenseQueue} showClaimant /></CardContent>
+          <CardContent data-actionable><ExpenseCards rows={queueShown} showClaimant /></CardContent>
         </Card>
       ) : null}
+      <SimplificationSections load={simplification} today={getBusinessDateString(resolveCountryTimeZone(null))} />
       <RoundASections timeZone={ownZone} load={roundA} viewerUserId={session.userId} />
       <PersonalCorrectionsSection load={personalCorrections} />
       <LeaveChangesSection load={leaveChanges} />
@@ -782,6 +806,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
+                        <StepLine chain={chains[a.id]} />
                         <DecisionButtons approvalId={a.id} reasonRequired coverOnly={(waitingById.get(a.entity_id)?.step?.hrReasons?.length ?? 0) > 0} />
                       </TableCell>
                     </TableRow>
@@ -829,6 +854,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
+                        <StepLine chain={chains[a.id]} />
                         <DecisionButtons approvalId={a.id} />
                       </TableCell>
                     </ClickableRow>
@@ -868,6 +894,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
+                        <StepLine chain={chains[a.id]} />
                         <DecisionButtons approvalId={a.id} />
                       </TableCell>
                     </TableRow>
@@ -905,6 +932,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
+                        <StepLine chain={chains[a.id]} />
                         <DecisionButtons approvalId={a.id} />
                       </TableCell>
                     </TableRow>
@@ -1111,6 +1139,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         ) : null}
                       </TableCell>
                       <TableCell className="max-md:flex-col max-md:items-stretch max-md:[&>*]:min-w-0 max-md:[&>*]:text-left">
+                        <StepLine chain={chains[a.id]} />
                         <RecoveryCreditDecisionForm
                           requestId={recoveryRequest.id}
                           originalWorkDate={attendance?.work_date ?? recoveryRequest.work_date}
@@ -1122,6 +1151,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                           checkedWithRequired={recoveryRequest.applicant_route !== "employee_lead_then_hr"}
                           windowMode={!!windowRow}
                           blockedReason={blocker}
+                          verify={verifyByRequest.get(recoveryRequest.id) ?? null}
                         />
                       </TableCell>
                     </TableRow>

@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/projects/format";
 import { expenseRpc, type ExpenseRow } from "@/lib/expenses/data";
 import type { RoleGrant } from "@enginious-hr/domain";
 import type { createClient } from "@/lib/supabase/server";
@@ -71,8 +72,12 @@ export async function loadMyPendingApprovals(supabase: Supabase, viewer: { userI
   const queueRows = (inbox.data ?? []).filter((r) => r.approver_id === null);
   const queued = new Set(queueRows.map((r) => r.approval_id));
   const hrFinal = await loadHrFinalSteps(supabase);
+  // Classified expenses have no approval step; the database's own queue says who may act now. Counted here as in the list below.
+  const expenses = await expenseRpc(supabase, "expense_my_queue");
+  if (expenses.error) throw expenses.error;
+  const expenseCount = Array.isArray(expenses.data) ? expenses.data.length : 0;
   const stamps = [...hrFinal.map((r) => r.since), (direct.data?.[0] as { created_at?: string } | undefined)?.created_at, ...queueRows.map((r) => r.approval_created_at as string | null)].filter((x): x is string => !!x).sort();
-  return { count: (direct.count ?? 0) + queued.size + hrFinal.length, oldest: stamps[0] ?? null };
+  return { count: (direct.count ?? 0) + queued.size + hrFinal.length + expenseCount, oldest: stamps[0] ?? null };
 }
 
 export async function loadMyPendingApprovalCount(supabase: Supabase, viewer: { userId: string }): Promise<number> {
@@ -89,6 +94,8 @@ export type PendingApprovalItem = {
   title: string;
   /** A plain date (YYYY-MM-DD) the decision is needed by, when the record has one (a leave request that starts on it). */
   dueDate: string | null;
+  /** Where the task is done, when it is not a plain approval step. */
+  href?: string;
 };
 
 const ENTITY_TITLE: Record<string, string> = {
@@ -141,18 +148,25 @@ export async function loadMyPendingApprovalItems(supabase: Supabase, viewer: { u
 /** Adds whose request it is (and, for leave, the day it starts) to the leave and expense items; every other kind keeps its plain type. */
 async function nameApprovals(supabase: Supabase, items: PendingApprovalItem[]): Promise<PendingApprovalItem[]> {
   const ids = (type: string) => items.filter((i) => i.entityType === type).map((i) => i.entityId);
-  const [leave, claims] = await Promise.all([
+  const [leave, claims, recovery] = await Promise.all([
     ids("leave_request").length > 0 ? supabase.from("leave_requests").select("id, employee_id, start_date, end_date").in("id", ids("leave_request")) : Promise.resolve({ data: [], error: null }),
     ids("reimbursement_claim").length > 0 ? supabase.from("reimbursement_claims").select("id, employee_id").in("id", ids("reimbursement_claim")) : Promise.resolve({ data: [], error: null }),
+    ids("recovery_credit").length > 0 ? supabase.from("recovery_credit_requests").select("id, employee_id, work_date").in("id", ids("recovery_credit")) : Promise.resolve({ data: [], error: null }),
   ]);
-  if (leave.error || claims.error) throw new Error("requests could not be read");
-  const employeeIds = [...new Set([...(leave.data ?? []), ...(claims.data ?? [])].map((r) => r.employee_id as string))];
+  if (leave.error || claims.error || recovery.error) throw new Error("requests could not be read");
+  const employeeIds = [...new Set([...(leave.data ?? []), ...(claims.data ?? []), ...(recovery.data ?? [])].map((r) => r.employee_id as string))];
   const { data: people, error } = employeeIds.length > 0 ? await supabase.from("employees").select("id, first_name, last_name").in("id", employeeIds) : { data: [], error: null };
   if (error) throw error;
   const name = new Map((people ?? []).map((p) => [p.id as string, `${p.first_name} ${p.last_name}`.trim()]));
   const leaveBy = new Map((leave.data ?? []).map((r) => [r.id as string, r]));
   const claimBy = new Map((claims.data ?? []).map((r) => [r.id as string, r]));
+  const recoveryBy = new Map((recovery.data ?? []).map((r) => [r.id as string, r]));
   return items.map((i) => {
+    if (i.entityType === "recovery_credit") {
+      // Two requests of one person differ only by their day, so the day is part of the title.
+      const r = recoveryBy.get(i.entityId);
+      return r ? { ...i, title: `${i.title}: ${name.get(r.employee_id as string) ?? "an employee"}${r.work_date ? `, worked ${dateText(r.work_date as string)}` : ""}` } : i;
+    }
     if (i.entityType === "leave_request") {
       const r = leaveBy.get(i.entityId);
       return r ? { ...i, title: `${i.title}: ${name.get(r.employee_id as string) ?? "an employee"}`, dueDate: (r.start_date as string | null) ?? null } : i;

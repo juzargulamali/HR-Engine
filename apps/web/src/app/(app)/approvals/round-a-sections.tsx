@@ -227,6 +227,7 @@ export function CorrectionNotices({ load }: { load: Load<CorrectionNotice> }) {
               <p className="text-muted-foreground">{noticeStatus(n)}{n.resolved_by ? ` · decided by ${n.resolved_by}` : ""}</p>
               {n.response_note ? <p><span className="text-muted-foreground">Concern: </span>{n.response_note}{n.response_suggestion ? ` Suggested: ${n.response_suggestion}` : ""}</p> : null}
               {n.resolution_note ? <p><span className="text-muted-foreground">Outcome: </span>{n.resolution_note}</p> : null}
+              {n.mine && !n.can_respond && ["confirmed", "cleared", "upheld", "noted"].includes(n.status) ? <p className="text-muted-foreground">Still wrong? Ask HR. This answer stays on record.</p> : null}
               {(n.facts ?? []).map((f, i) => <p key={i}><span className="text-muted-foreground">Facts from {f.by ?? "a colleague"}: </span>{f.note}</p>)}
               {n.can_apply && n.subject_id ? <ApplyChangeForm changeId={n.subject_id} noticeId={n.id} revision={n.revision} /> : null}
               {n.can_withdraw && n.subject_id ? <WithdrawChangeForm changeId={n.subject_id} noticeId={n.id} revision={n.revision} /> : null}

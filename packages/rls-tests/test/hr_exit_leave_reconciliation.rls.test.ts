@@ -51,10 +51,10 @@ describe("leave booked across or after a last day (row 105)", () => {
     return id;
   }
   /** HR's confirmation of the Annual balance, as the existing function writes it (the screen journey uses the function itself). */
-  const confirm = (e: string) => db.asUserCommit(U.hr, async (q) => {
+  const confirm = (e: string, through = "2026-10-02") => db.asUserCommit(U.hr, async (q) => {
     await q(`reset role`);
     return q(`insert into leave_balance_confirmations (employee_id, company_id, leave_kind, kind, status, outcome, confirmed_through, entitlement_covered, hr_figure, ledger_figure, posted_delta, resulting_balance, evidence_token, request_hash, boundary_at, created_by, idempotency_key)
-      values ($1, $2, 'annual', 'confirmation', 'current', 'confirmed', '2026-10-02', 0, 4, 4, 0, 4, 'fixture', 'fixture', now(), $3, $4)`, [e, CO.ae, U.hr, randomUUID()]);
+      values ($1, $2, 'annual', 'confirmation', 'current', 'confirmed', $5, 0, 4, 4, 0, 4, 'fixture', 'fixture', now(), $3, $4)`, [e, CO.ae, U.hr, randomUUID(), through]);
   });
   async function reconcile(e: string, r: string, taken: number) {
     const rec = await record(U.hr, e, r, taken);
@@ -235,20 +235,28 @@ describe("leave booked across or after a last day (row 105)", () => {
   });
 
   it("released dates: the rehired person can book and attend them, real overlaps are still refused, earlier days and history stay", async () => {
+    // The manager's list reaches back 93 days from the database date, so the exit is placed from that date, read once: a Wednesday 35 to 41 days ago,
+    // rehired the next day. Every other date keeps its weekday and its distance from the exit.
+    const today = (await admin<{ d: string }>("select current_date::text as d"))[0]!.d;
+    const shift = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+    const base = shift(today, -35);
+    const lastDay = shift(base, -((new Date(`${base}T00:00:00Z`).getUTCDay() + 4) % 7));
+    const at = (days: number) => shift(lastDay, days);
+    const released = at(1); // the rehire date
     const mgr = await person({ userId: U.mgr, exit: null });
-    const e = await person({ userId: U.rel, credit: 13 });
+    const e = await person({ userId: U.rel, credit: 13, exit: lastDay });
     await admin(`update employees set manager_id = '${mgr}' where id = '${e}'; insert into user_roles (user_id, role, company_id) values ('${U.rel}', 'employee', '${CO.ae}')`);
-    const earlier = await booking(e, "2026-03-02", "2026-03-06", 5);
-    const spanning = await booking(e, "2026-09-29", "2026-10-02", 4);
-    const later = await booking(e, "2027-03-01", "2027-03-04", 4);
+    const earlier = await booking(e, at(-212), at(-208), 5);
+    const spanning = await booking(e, at(-1), at(2), 4);
+    const later = await booking(e, at(152), at(155), 4);
     const originals = () => admin(`select id, start_date::text, end_date::text, total_days, status from leave_requests where id in ('${earlier}','${spanning}','${later}') order by start_date`);
     const before = await originals();
-    const re = (await call(U.hr, `select hr_rehire_employee($1, '2026-10-01', 'Back to the team') as v`, [e])).v as Json;
+    const re = (await call(U.hr, `select hr_rehire_employee($1, $2, 'Back to the team') as v`, [e, released])).v as Json;
     await admin(`update employment_periods set access_reviewed_at = now(), access_reviewed_by = '${U.hr}' where id = '${re.period_id}'`);
     const send = (start: string, end = start, days = 1) => call(U.rel, `select submit_leave_request('annual', $1, $2, false, false, $3, 'Fictional reason') as id`, [start, end, days]).then((x) => x.id as string);
     const onLeave = async (d: string) => ((await db.asUserCommit(U.hr, (qq) => qq(`select on_leave from attendance_register_for_date($1, $2) where employee_id = $3`, [CO.ae, d, e]))).rows[0] as Json).on_leave as boolean;
     const workDays = async () => ((await db.asUserCommit(U.mgr, (qq) => qq(`select manager_leave_day_work_list() as v`))).rows[0] as Json).v;
-    for (const day of ["2026-09-30", "2026-10-01"]) { // recorded work on the last day of the old employment and on the first of the new one
+    for (const day of [lastDay, released]) { // recorded work on the last day of the old employment and on the first of the new one
       const session = randomUUID();
       await admin(`insert into attendance_sessions (id, employee_id, clock_in_at, clock_out_at, status) values ('${session}', '${e}', '${day} 06:00:00+00', '${day} 10:00:00+00', 'closed');
         insert into attendance_segments (session_id, employee_id, work_mode, segment_start, segment_end) values ('${session}', '${e}', 'office', '${day} 06:00:00+00', '${day} 10:00:00+00')`);
@@ -257,29 +265,29 @@ describe("leave booked across or after a last day (row 105)", () => {
     await reconcile(e, later, 0);
     await call(U.hr2, `select hr_reconcile_period_balance($1, 'Reconciled with Finance')`, [re.period_id]);
     expect(await balance(e)).toBe(0); // the 6 returned days stay on the earlier period; the new one starts at zero
-    await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${e}', 'annual', '2026-10-01', 'accrual', 6, '${U.hr}')`); // the new period's own days
-    await confirm(e); // HR confirms the new period's own figure, as before any approval
+    await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${e}', 'annual', '${released}', 'accrual', 6, '${U.hr}')`); // the new period's own days
+    await confirm(e, at(2)); // HR confirms the new period's own figure, as before any approval
 
-    expect(await onLeave("2027-03-02")).toBe(false);
-    expect(await onLeave("2026-10-01")).toBe(false);
-    expect(await onLeave("2026-09-30")).toBe(true); // the last working day is still the old booking's
+    expect(await onLeave(at(153))).toBe(false);
+    expect(await onLeave(released)).toBe(false);
+    expect(await onLeave(lastDay)).toBe(true); // the last working day is still the old booking's
     const listed = JSON.stringify(await workDays());
-    expect(listed).toContain("2026-09-30");
-    expect(listed).not.toContain("2026-10-01");
-    await expect(call(U.mgr, `select manager_confirm_leave_day_work($1, '2026-10-01', 1, 'Fictional')`, [spanning])).rejects.toThrow();
+    expect(listed).toContain(lastDay);
+    expect(listed).not.toContain(released);
+    await expect(call(U.mgr, `select manager_confirm_leave_day_work($1, $2, 1, 'Fictional')`, [spanning, released])).rejects.toThrow();
 
-    await expect(send("2026-09-30")).rejects.toThrow(/no_overlap/); // an effective day of the old booking
-    await expect(send("2026-03-04")).rejects.toThrow(/no_overlap/); // an unrelated earlier booking
-    const dayAfter = await send("2026-10-01");
-    const fresh = await send("2027-03-02");
+    await expect(send(lastDay)).rejects.toThrow(/no_overlap/); // an effective day of the old booking
+    await expect(send(at(-210))).rejects.toThrow(/no_overlap/); // an unrelated earlier booking
+    const dayAfter = await send(released);
+    const fresh = await send(at(153));
     expect((await admin(`select status, employment_ended_on from leave_requests where id = '${fresh}'`))[0]).toMatchObject({ status: "submitted", employment_ended_on: null });
-    expect(await onLeave("2027-03-02")).toBe(false); // not approved yet
+    expect(await onLeave(at(153))).toBe(false); // not approved yet
     const approval = (await admin<{ id: string }>(`select id from approvals where entity_id = '${fresh}' and decision = 'pending'`))[0]!.id;
     await call(U.mgr, `select decide_leave_approval($1, 'approved', 'Enjoy')`, [approval]);
-    expect(await onLeave("2027-03-02")).toBe(true);
+    expect(await onLeave(at(153))).toBe(true);
     expect(await balance(e)).toBe(5);
-    await expect(send("2027-03-02")).rejects.toThrow(/no_overlap/); // a genuine conflict with a current request
-    const race = await Promise.allSettled([send("2027-03-03", "2027-03-03"), send("2027-03-03", "2027-03-04", 2)]);
+    await expect(send(at(153))).rejects.toThrow(/no_overlap/); // a genuine conflict with a current request
+    const race = await Promise.allSettled([send(at(154), at(154)), send(at(154), at(155), 2)]);
     expect(race.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(String((race.find((r) => r.status === "rejected") as PromiseRejectedResult).reason)).toMatch(/no_overlap/);
 
@@ -287,7 +295,7 @@ describe("leave booked across or after a last day (row 105)", () => {
     await expect(call(U.rel, `select request_leave_change($1, 'cancel', 'Not needed')`, [later])).rejects.toThrow(/reconciled at the end of employment|earlier period of employment/);
     expect((await admin(`select count(*)::int as n from leave_change_requests`))[0]!.n).toBe(0);
     expect(await originals()).toEqual(before); // the approved record of the closed period is untouched
-    expect((await admin(`select count(*)::int as n from leave_requests where employee_id = '${e}' and employment_ended_on = '2026-09-30'`))[0]!.n).toBe(3);
+    expect((await admin(`select count(*)::int as n from leave_requests where employee_id = '${e}' and employment_ended_on = '${lastDay}'`))[0]!.n).toBe(3);
     expect((await admin(`select count(*)::int as n from exit_leave_records where employee_id = '${e}' and status = 'finance_checked'`))[0]!.n).toBe(2);
     expect((await admin(`select count(*)::int as n from leave_ledger where reference_id in ('${earlier}','${spanning}','${later}')`))[0]!.n).toBe(5); // 3 deductions, 2 checked returns
     expect(dayAfter).toBeTruthy();

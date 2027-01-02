@@ -4,6 +4,9 @@ import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/workspace/states";
 import {
   changedInputsText,
+  CLAIM_HOLD_TEXT,
+  isPaymentChecks,
+  totalsByCurrency,
   isSettlementView,
   money,
   nextStep,
@@ -18,6 +21,7 @@ import {
 import { SettlementRateForm } from "./settlement-rate-form";
 import { AcknowledgePolandExcessButton } from "./acknowledge-poland-excess-button";
 import { ConfirmPolandManualReconciliationButton } from "./confirm-poland-manual-reconciliation-button";
+import { PaymentChecks } from "./settlement-payment-checks";
 import { ApproveSettlementForm, FinanceCheckForm, MethodValidationForm, ReopenSettlementForm, SaveSettlementVersionForm } from "./settlement-statement-forms";
 
 // Saudi Arabia and Poland use a daily rate entered for the person (termination_settlement_inputs); every other country uses the divisor a reviewer validated.
@@ -38,6 +42,9 @@ export async function FinalSettlementSection({ employeeId, countryCode }: { empl
     return <LoadError what="the final settlement" retryHref={`/employees/${employeeId}?tab=compensation`} note="No figure is shown because a missing input would change the total." />;
   }
 
+  const checksRead = await (supabase as unknown as { rpc(n: string, a: Record<string, unknown>): PromiseLike<{ data: unknown; error: { code?: string } | null }> }).rpc("final_settlement_payment_checks", { p_employee_id: employeeId });
+  const checksAbsent = checksRead.error?.code === "42883" || checksRead.error?.code === "PGRST202"; // database update 131 not installed here
+  const checks = !checksRead.error && isPaymentChecks(checksRead.data) ? checksRead.data : null;
   const { viewer, live, versions, latest_out_of_date: outOfDate, latest_changed: changed } = data;
   const f = live.figures;
   const inputs = live.inputs;
@@ -60,6 +67,10 @@ export async function FinalSettlementSection({ employeeId, countryCode }: { empl
           ? "Approved liability. Payment is not tracked in OS, so nothing here says it was paid."
           : "Estimate. It becomes an approved liability only after HR Admin, Finance and a CEO or CTO have each reviewed a saved version. Payment is not tracked in OS."}
       </p>
+
+      {checks ? <PaymentChecks employeeId={employeeId} checks={checks} finance={viewer.is_finance} />
+        : checksAbsent ? null
+        : <LoadError what="whether reimbursements await a payment answer" retryHref={`/employees/${employeeId}?tab=compensation`} />}
 
       {blocking.length > 0 ? (
         <Alert variant="destructive" data-testid="settlement-blocking">
@@ -217,7 +228,8 @@ function ClaimRows({ title, note, claims, testId }: { title: string; note: strin
         {claims.map((c) => (
           <li key={c.id}>
             {money(c.amount, c.currency)}, claim of {c.claim_date}
-            {c.run ? `, on the ${runLabel(c.run)}${c.run.sent_at ? ` (sent ${when(c.run.sent_at)})` : " (not sent yet)"}` : c.status === "approved" ? "" : " (not decided yet)"}
+            {c.hold ? `. ${CLAIM_HOLD_TEXT[c.hold] ?? "Held"}` : c.run ? `, on the ${runLabel(c.run)}${c.run.sent_at ? ` (sent ${when(c.run.sent_at)})` : " (not sent yet)"}` : c.status === "approved" ? "" : " (not decided yet)"}
+            <span className="block break-all text-muted-foreground">Claim reference {c.id}</span>
           </li>
         ))}
       </ul>
@@ -280,7 +292,8 @@ function Figures({ f, currency, compact = false }: { f: SettlementFigures; curre
           </dd>
         </div>
       </dl>
-      <ClaimRows testId="settlement-claims-approved" title="Approved, not on a payroll run" note="Counted in the figure above." claims={f.claims.approved_not_on_run} />
+      <ClaimRows testId="settlement-claims-approved" title="Approved, not on a payroll run" note="Counted in the figure above. Once this version is approved they are included in the final settlement and paid no other way." claims={f.claims.approved_not_on_run} />
+      <ClaimRows testId="settlement-claims-held" title={`Not added: ${totalsByCurrency(f.claims.held ?? [])} paid or included elsewhere, or waiting for Finance`} note="Not in the total and not available to pay from this version." claims={f.claims.held ?? []} />
       <ClaimRows testId="settlement-claims-included" title="On a payroll run that has not been sent" note="Not added here: they are paid through that run. Finance to confirm." claims={f.claims.included_not_sent} />
       <ClaimRows testId="settlement-claims-sent" title="On a payroll run that was sent" note="Not added here. Sent is not proof of payment; Finance to confirm. Payment is tracked outside OS." claims={f.claims.sent} />
       <ClaimRows testId="settlement-claims-unresolved" title="Unresolved" note="Not added here. Finance to say how each is handled." claims={f.claims.unresolved} />

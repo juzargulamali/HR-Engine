@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert } from "@/components/ui/alert";
+import { VerifyAndApprove } from "./simplification-controls";
 
 /**
  * The single HR decision screen for a Recovery Leave credit — replaces the
@@ -36,6 +37,7 @@ export function RecoveryCreditDecisionForm({
   checkedWithRequired,
   windowMode = false,
   blockedReason = null,
+  verify = null,
 }: {
   requestId: string;
   originalWorkDate: string;
@@ -49,6 +51,8 @@ export function RecoveryCreditDecisionForm({
   windowMode?: boolean;
   /** Why the database would refuse final approval right now (window not closed, HR verification outstanding, ...). */
   blockedReason?: string | null;
+  /** The hours are not verified yet and this person may verify them and decide: one action records both. */
+  verify?: { revision: number; recordedHours: string } | null;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -167,6 +171,12 @@ export function RecoveryCreditDecisionForm({
         />
       </div>
 
+      {verify && !rejecting ? (
+        <div className="space-y-2 border-t border-border pt-2">
+          <p className="text-sm">Recorded {verify.recordedHours}. Proposed credit {currentDays} day{currentDays === 1 ? "" : "s"}.</p>
+          <VerifyAndApprove requestId={requestId} revision={verify.revision} />
+        </div>
+      ) : null}
       {rejecting ? (
         <div className="flex flex-col gap-1.5">
           <Textarea value={comments} onChange={(e) => setComments(e.target.value)} placeholder="Reason for rejecting" rows={2} className="text-sm" />
@@ -181,9 +191,11 @@ export function RecoveryCreditDecisionForm({
         </div>
       ) : (
         <div className="flex gap-2">
-          <Button size="sm" disabled={pending || !!blockedReason} onClick={approve} title={blockedReason ?? undefined}>
-            Approve
-          </Button>
+          {verify ? null : (
+            <Button size="sm" disabled={pending || !!blockedReason} onClick={approve} title={blockedReason ?? undefined}>
+              Approve
+            </Button>
+          )}
           <Button size="sm" variant="outline" disabled={pending} onClick={() => setRejecting(true)}>
             Reject
           </Button>

@@ -19,7 +19,7 @@ const Field = ({ id, label, ...props }: { id: string; label: string } & React.In
 const values = (form: HTMLFormElement) => Object.fromEntries([...new FormData(form).entries()].map(([k, v]) => [k, String(v).trim()])) as Record<string, string>;
 
 /** Only the actions this person can take now. The database checks each one again when it is pressed. */
-export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; jobs: ExpenseJob[]; covers: { user_id: string; name: string }[]; today: string }) {
+export function ExpenseActions({ x, jobs, covers, today, bankReversalOnly = null }: { x: ExpenseDetail; jobs: ExpenseJob[]; covers: { user_id: string; name: string }[]; today: string; bankReversalOnly?: string | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -202,7 +202,7 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
           </form>
         </details>
       ) : null}
-      {x.can.reverse_payment ? x.payments.filter((p) => !p.reversed_at).map((p) => (
+      {x.can.reverse_payment ? x.payments.filter((p) => !p.reversed_at && p.id !== bankReversalOnly).map((p) => (
         <div key={p.id} className="space-y-2">{reasonBox}<Button variant="outline" disabled={busy} onClick={() => { if (!needReason()) void run("reversePayment", { p_payment: p.id, p_reason: reason }); }}>Reverse the payment record {p.reference}</Button></div>
       )) : null}
 

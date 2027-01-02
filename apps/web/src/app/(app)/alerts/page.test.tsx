@@ -84,7 +84,7 @@ describe("Alerts page: the HR work queue", () => {
     expect(html).toContain("Manual entry and clock records differ");
     expect(html).toContain("Checking with the line manager");
     expect(html).toContain("Still open until the record is fixed");
-    expect(html).toContain(`/attendance?companyId=c1&amp;date=${day(-1)}&amp;filter=needs_review&amp;employee=e2&amp;from=alerts`);
+    expect(html).toContain(`/attendance?companyId=c1&amp;date=${day(-1)}&amp;employee=e2&amp;from=alerts`);
   });
 
   it("acknowledging controls are offered to HR Admin of that company only; a CEO sees the items they can read (contracts) and who acts next, with no Mark as seen", async () => {

@@ -268,3 +268,13 @@ PGPORT=54561 PGPASSWORD=x POSTGREST_BIN=/tmp/pgrst/postgrest bash os-shell-check
 ```
 
 Harness bridge (named): Playwright answers the fictional upload and download hosts and hands each slice or address to the stand-in drives through the test route `app/api/test/m365-cloud`. Microsoft-only mode keeps its drives in `globalThis.__localPrivateDrives` (one per library), so that route needs the optional `drive` field and a `drives` operation; step P0 fails fast with that message if it lacks them. Real Microsoft behaviour is not exercised.
+
+## Approvals and alerts: browser proof (`approvals-alerts-flow.mjs`)
+
+LOCAL STACK ONLY (throwaway database, sign-in stand-in, invented people). `seed/approvals-alerts.sh` resets the local database and adds the cases; the flow signs in as separate people on the built app and writes to that database, so seed again before each run.
+
+```bash
+# from apps/web, with the local stack started
+bash os-shell-checks/seed/approvals-alerts.sh
+SHOTS_DIR=/tmp/aa-shots node os-shell-checks/approvals-alerts-flow.mjs
+```

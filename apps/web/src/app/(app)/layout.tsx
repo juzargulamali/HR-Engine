@@ -6,6 +6,7 @@ import { checkEmploymentAccess } from "@/lib/auth/employment-check";
 import { blockSignIn } from "@/lib/auth/sign-in-block";
 import { AccessEnded } from "@/components/auth/access-ended";
 import { loadMyPendingApprovalCount } from "@/lib/approvals/pending";
+import { loadMySectionActions } from "./approvals/my-actions";
 import { isNotInstalled } from "@/lib/projects/errors";
 import { logServerError } from "@/lib/log";
 import { Alert } from "@/components/ui/alert";
@@ -84,6 +85,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   try {
     const supabase = await createClient();
     hasPendingApprovals = (await loadMyPendingApprovalCount(supabase, session)) > 0;
+    // Tasks that are not approval steps (a pay check, an expense-only review and so on). Read only when no step was found.
+    if (!hasPendingApprovals) {
+      const other = await loadMySectionActions(supabase, session);
+      hasPendingApprovals = other.actions.length > 0 || other.failed;
+      if (other.failed) menuLoadFailed = true;
+    }
   } catch (error) {
     logServerError({ route: "layout", operation: "count my pending approvals" }, error);
     hasPendingApprovals = true;

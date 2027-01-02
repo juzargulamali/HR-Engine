@@ -13,7 +13,7 @@ import {
   DASHBOARD_TIMEZONE,
 } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
-import { loadMyPendingApprovalItems } from "@/lib/approvals/pending";
+import { loadMyActionItems } from "./approvals/my-actions";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentWeather } from "@/lib/weather";
 import { Alert } from "@/components/ui/alert";
@@ -119,7 +119,7 @@ export default async function DashboardPage() {
   // Finance approver needs it too), so the approvals count is read for anyone; the company-wide sections below stay gated to canViewHrAlerts.
   // The approvals count covers the steps routed to this person by name AND the Recovery Leave queue steps they may decide (the same rule as the Approvals page).
   const [approvalsRead, salesRead, projectsRead, equipmentRead, budgetRead, waitingRead, notesRead, opsRead, bookingReviewsRead] = await Promise.allSettled([
-    loadMyPendingApprovalItems(supabase, session),
+    loadMyActionItems(supabase, session),
     loadSalesToday(),
     loadProjectsDay(today),
     loadEquipment(),

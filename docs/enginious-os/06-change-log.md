@@ -8,6 +8,43 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-02 (Final settlement and reimbursements: one obligation for each claim) | draft pull request | row 131
+* **Finance's notes stay private (correction before install).** Answering, raising a correction and checking one had copied Finance's reason or note into the expense history, which the claimant and whoever entered the expense can read. The history now takes a status line only (`final settlement payment: paid`, `unpaid` or `being confirmed`), with no note; the full text stays in the append-only settlement records. Row 131 was never installed, so no hosted copy exists from these writes. Test: `approvals_alerts_simplification.rls.test.ts`, "Finance's settlement notes stay out of the expense".
+* **Known, not changed:** a delegated entrant who is not the claimant, their manager, HR, Finance or an executive sees "Its place on payroll could not be loaded" on a cleared expense, because `claim_payroll_positions` does not answer them. This predates the change.
+* Every reimbursement an approved final settlement includes, ordinary or reversed, is paid no other way: not by payroll generation or a line added by hand, a direct payment, a recorded payment or another settlement. This replaces the narrower reversed-expense rule below.
+* Reopening a version (by hand, or by saving changed figures) holds its claims until independent Finance answers, claim by claim: paid, unpaid (with what was checked) or unsure. Answers are kept and never edited. Older approved and reopened versions are covered without rewriting them.
+* Claims in the question, its history and corrections are named by a short description and their whole claim reference, also on the claim page and the Reimbursements report, with View claim where the reader may open it.
+* A reopener of an older version is no longer left out once that version was settled as unpaid: page, action and task lists use one rule.
+* A wrong paid or unpaid answer can be corrected: company Finance raises it with a reason and what was checked, the claim is held, and a different Finance person verifies, rejects or keeps it held. Earlier answers stay; later payroll, settlement and payment records are shown and must be cleared or reconciled first.
+* A run prepared earlier with such a claim cannot be submitted or marked sent; generating it again leaves the claim out. Owner file `approvals_alerts_25_settlement_overlap_readonly.sql` lists possible double payments for reconciliation outside OS.
+* Test only: the released-dates leave case now places its fictional dates from the database date (its fixed September dates had aged out of the 93-day list).
+* **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.
+
+### 2027-01-01 (Approvals and alerts: payment integrity checks) | draft pull request | row 131
+* A direct repayment found unpaid after a bank reversal returns to payroll and stays there: no new or hand-recorded direct payment.
+* A reversed, payroll-routed expense listed by an approved final settlement is not added to ordinary payroll while that settlement stays approved.
+* Tests: `packages/rls-tests/test/approvals_alerts_simplification.rls.test.ts` (row 131, including both payroll and settlement orders and the same moment).
+* **Status:** proposed as a draft; not merged, not deployed, no hosted database involved.
+
+### 2027-01-01 (Approvals and alerts: independent QA corrections) | draft pull request | rows 130 and 131
+* A transfer reported uncertain before proof can be recorded as paid from attached bank evidence, by independent Finance, including when the claimant has lost Finance access.
+* The repayment route chosen after a bank reversal holds at every payment entry point until settled.
+* Waiting on others, For me, the menu and My Day give the same next actor; completed direct payments are under Reviewed; a substitute who can only move a leave has one counted task.
+* Temporary HR cover can move, but no longer decide or take over, the only HR person's own overdue leave.
+
+### 2027-01-01 (Approvals and alerts: corrections round) | draft pull request | rows 128 to 131
+* Payment proof is reviewed by its exact revision from Approvals and the claim page; a founder who prepared the allocation does not clear it; uncertain transfers stay held; a bank reversal is checked by a second Finance person before one repayment route is chosen.
+* Alerts: a corrected shift gets its exact check, a replaced period is resolved only with proof, every live alert is read, and Move to history moves exactly the counted set. The sole HR route holds under temporary cover and says who can move it. Waiting on others adds handovers, commercial approvals and equipment jobs; older cards show done and next steps.
+* Migrations: the same four uninstalled files, amended; no new row.
+* **Status:** proposed as a draft; not merged, not deployed, no hosted database involved.
+
+### 2027-01-01 (Approvals and alerts: simpler, operational) | local, later proposed on the draft pull request | rows 128 to 131
+* Approvals has For me, Waiting on others, My requests and Reviewed, and one count for the menu, My Day and the page. HR can send their own missed finish time to their reporting manager; Verify & Approve records both steps together; HR may decide an ordinary leave request that has waited; the sole HR employee's leave can move to the other CEO or CTO; Finance gets the title-and-salary check; a Finance employee's straightforward expense is approved in one step by their managing CEO or CTO and can be paid directly with proof and confirmation; alerts are reviewed in place and resolved acknowledged alerts move to history.
+* Also: alert links open the register unfiltered; a claim held for direct payment no longer says payroll will pick it up.
+* Migrations: `20270126004000` to `20270126004300`; owner packs `supabase/manual-sql/approvals_alerts_*`. Older read-only owner files now also recognise the replaced function bodies; database-changing older files still refuse.
+* Tests: `packages/rls-tests/test/approvals_alerts_*.rls.test.ts`, `apps/web/src/lib/actions/simplification.test.ts`, `apps/web/os-shell-checks/approvals-alerts-flow.mjs`.
+* **Status:** local commits only; not pushed, CI not run, not deployed, no hosted database involved.
+
 ### 2027-01-01 (Attendance reasons stay with the right employee) | draft pull request | no migration
 * The manual daily register could send one person's reason for another whose reason was left empty. Each entry now has its own reason box, sharing happens only by an explicit button over the named empty entries, and a save is refused whole while any sent row lacks its own reason (`modules/signature-design.md` section 15.3).
 * **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.
