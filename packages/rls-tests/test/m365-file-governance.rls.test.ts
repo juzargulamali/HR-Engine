@@ -329,6 +329,59 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
     await call(U.pm, `proj_site_file_select('${CREW}', '{}'::uuid[])`);
     await admin(`update proj_plan_items set start_date = '${day(0)}', end_date = '${day(2)}', starts_at = null, ends_at = null, tz = null where id = '${ACT}'`);
   });
+  // ---- D5: retained deadlines ----
+  const resetAct = (sql = "") => admin(`update proj_plan_items set start_date = '${day(0)}', end_date = '${day(2)}', starts_at = null, ends_at = null, tz = null ${sql} where id = '${ACT}'`);
+  const grantEnd = async (f: string) => (await admin<{ e: string }>(`select expires_at::text e from proj_site_file_grants where crew_id = '${CREW}' and file_id = '${f}' and withdrawn_at is null`))[0]?.e;
+  it("D5: saving a smaller selection keeps each retained deadline (the real no-expiry call); an expired one stays expired; the technician's list and Open agree", async () => {
+    const a = await cloud("dl-a.pdf"); const b = await cloud("dl-b.pdf");
+    const opens = (f: string) => call(U.tech, `proj_site_file_open('${f}')`).then(() => true, () => false);
+    const listed = async () => (await call<Row[]>(U.tech, "proj_my_site_files()")).map((r) => r.file_id).sort();
+    await admin(`update proj_plan_items set start_date = null, end_date = null, starts_at = now() - interval '1 hour', ends_at = now() + interval '5 hours', tz = 'Asia/Dubai' where id = '${ACT}'`);
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${b}']::uuid[])`);
+    await admin(`update proj_site_file_grants set expires_at = now() + interval '2 hours' where crew_id = '${CREW}' and withdrawn_at is null`);     // the "2 pm" deadline; the assignment ends at "8 pm"
+    const two = await grantEnd(a);
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`)).toMatchObject({ added: 0, withdrawn: 1 });                 // remove b with the screen's own call: no expiry sent
+    expect(await grantEnd(a)).toBe(two);                                                                                                                   // the other file still expires at "2 pm"
+    expect(await listed()).toEqual([a]); expect(await opens(a)).toBe(true); expect(await opens(b)).toBe(false);
+    // an expired retained selection is not revived or extended by saving (unchanged, or with another file added or removed)
+    await admin(`update proj_site_file_grants set expires_at = now() - interval '1 minute' where crew_id = '${CREW}' and file_id = '${a}' and withdrawn_at is null`);
+    const gone = await grantEnd(a);
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`);
+    expect(await grantEnd(a)).toBe(gone); expect(await opens(a)).toBe(false); expect(await listed()).toEqual([]);
+    // mixed add and remove: the new file takes the assignment end, the expired one stays expired, a removed one is withdrawn
+    const c = await cloud("dl-c.pdf");
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${c}']::uuid[])`)).toMatchObject({ added: 1, withdrawn: 0 });
+    expect(await grantEnd(a)).toBe(gone); expect(await listed()).toEqual([c]);
+    const cEnd = await grantEnd(c);
+    expect((await admin<{ ok: boolean }>(`select abs(extract(epoch from (expires_at - (select upper(proj_activity_range('${ACT}')))))) < 1 ok from proj_site_file_grants where crew_id = '${CREW}' and file_id = '${c}' and withdrawn_at is null`))[0]!.ok).toBe(true);
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`)).toMatchObject({ added: 0, withdrawn: 1 });
+    // saving unchanged, retrying and rescheduling the assignment LATER never extend what is retained
+    const d = await cloud("dl-d.pdf");
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${d}']::uuid[])`);
+    const dEnd = await grantEnd(d);
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${d}']::uuid[])`); await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${d}']::uuid[])`);
+    await admin(`update proj_plan_items set ends_at = now() + interval '9 hours' where id = '${ACT}'`);
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${d}']::uuid[])`);
+    expect(await grantEnd(d)).toBe(dEnd); expect(await grantEnd(a)).toBe(gone);
+    // valid shortening still applies: an explicit earlier end, and an assignment that now ends sooner, both shorten and never lengthen
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${d}']::uuid[], now() + interval '30 minutes')`);
+    expect(new Date((await grantEnd(d))!).getTime() - Date.now()).toBeLessThan(31 * 60_000);
+    await admin(`update proj_plan_items set ends_at = now() + interval '10 minutes' where id = '${ACT}'`);
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${d}']::uuid[])`);
+    expect(new Date((await grantEnd(d))!).getTime() - Date.now()).toBeLessThan(11 * 60_000);
+    await call(U.pm, `proj_site_file_select('${CREW}', '{}'::uuid[])`); void cEnd;
+    await resetAct();
+  });
+  it("D5: a screen opened before access was withdrawn cannot silently bring it back; a fresh choice still can", async () => {
+    const a = await cloud("stale-a.pdf"); const b = await cloud("stale-b.pdf");
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${b}']::uuid[])`);
+    await call(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[])`);                       // b withdrawn in another tab
+    await expect(call(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${b}']::uuid[], null, array['${a}', '${b}']::uuid[])`)).rejects.toThrow(/changed since this screen was opened/);
+    expect(await call(U.tech, `proj_site_file_open('${b}')`).then(() => true, () => false)).toBe(false);
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${a}']::uuid[], null, array['${a}', '${b}']::uuid[])`)).toMatchObject({ added: 0, withdrawn: 0 });   // the stale screen may still narrow
+    expect(await call<Row>(U.pm, `proj_site_file_select('${CREW}', array['${a}', '${b}']::uuid[], null, array['${a}']::uuid[])`)).toMatchObject({ added: 1 });        // a screen that knows b is off may choose it again
+    await call(U.pm, `proj_site_file_select('${CREW}', '{}'::uuid[])`);
+  });
   it("D5: on a completed project the manager can withdraw or narrow without extending what is left, and reopening never revives a withdrawn or expired selection", async () => {
     const keep = await cloud("keep.pdf"); const drop = await cloud("drop.pdf");
     await call(U.pm, `proj_site_file_select('${CREW}', array['${keep}', '${drop}']::uuid[])`);

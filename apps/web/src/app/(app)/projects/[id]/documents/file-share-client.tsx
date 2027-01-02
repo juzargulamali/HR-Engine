@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 
 export type ShareFileChoice = { id: string; name: string };
-export type ShareRow = { shareId: string; fileName: string; recipient: string; revision: string; expiresAt: string; state: string; revokePending: boolean };
+export type ShareRow = { shareId: string; fileId: string; fileName: string; recipient: string; revision: string; expiresAt: string; state: string; revokePending: boolean };
 const STATE: Record<string, string> = { active: "Active", pending: "Not confirmed", withdrawn: "Ended", failed: "Not shared", expired: "Expired" };
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -53,7 +53,7 @@ export function ShareFileForm({ projectId, files, history, historyFailed = false
       {address ? <p className="break-all rounded-md bg-muted p-2 text-os-ui">Link for {who || "the recipient"}, shown once: <span className="select-all">{address}</span></p> : null}
       {historyFailed ? null : history.length === 0 ? <p className="text-os-ui text-muted-foreground">Nothing has been shared outside the company.</p> : (
         <ul className="divide-y divide-border rounded-md border border-border" aria-label="Sharing history">
-          {history.map((s) => <ShareItem key={s.shareId} projectId={projectId} s={s} others={history.filter((x) => x.shareId !== s.shareId && x.state === "active" && x.recipient === s.recipient && x.fileName === s.fileName).length} />)}
+          {history.map((s) => <ShareItem key={s.shareId} projectId={projectId} s={s} others={history.filter((x) => x.shareId !== s.shareId && x.state === "active" && x.recipient === s.recipient && x.fileId === s.fileId).length} />)}
         </ul>
       )}
     </div>

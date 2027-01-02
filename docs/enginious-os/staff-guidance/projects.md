@@ -1127,7 +1127,7 @@ A site-only technician opens only the working files the project's manager picks 
 1. Open the project's Plan and find the site activity with the crew.
 2. Press Files for site-only crew, tick up to 20 files for each person and press Save.
 3. The technician sees the short list on My Day under Files shared with you once the assignment has started, each with the time access ends. Before the start, or if the start time is not known, nothing is shown.
-4. To take a file away, untick it and save. On a finished project you can only take files away. A file withdrawn or expired does not come back when the project is reopened.
+4. To take a file away, untick it and save. Saving never changes when the other files end: each keeps its own end time (an ended one stays ended). If someone took a file away in another tab, your Save says the files changed since the screen was opened: reload and choose again. On a finished project you can only take files away. A file withdrawn or expired does not come back when the project is reopened.
 
 ## Share a file with someone outside the company
 - id: projects-files-share-outside

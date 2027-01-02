@@ -49,7 +49,7 @@ returns boolean language sql stable security definer set search_path = public, p
       and (proj_site_technician_eligible(p.company_id, p_user) or proj_file_person_eligible(p_user)));
 $$;
 
-create or replace function proj_site_file_select(p_crew uuid, p_file_ids uuid[], p_expires_at timestamptz default null)
+create or replace function proj_site_file_select(p_crew uuid, p_file_ids uuid[], p_expires_at timestamptz default null, p_baseline uuid[] default null)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare c proj_site_crew; v proj_projects; i proj_plan_items; v_end timestamptz; v_exp timestamptz; v_adding boolean; v_ids uuid[]; v_bad text; v_added integer := 0; v_withdrawn integer := 0;
 begin
@@ -85,10 +85,19 @@ begin
   if v_bad is not null or exists (select 1 from unnest(v_ids) x where not exists (select 1 from proj_files f where f.id = x and f.project_id = v.id)) then
     raise exception 'Only ordinary working files from this project can be chosen' using errcode = '22023';
   end if;
+  -- a screen opened before access was withdrawn cannot silently bring it back: a file the screen showed as chosen that has no current selection now is refused (reload and choose again)
+  if p_baseline is not null and exists (select 1 from unnest(v_ids) x where x = any (p_baseline) and not exists (select 1 from proj_site_file_grants g where g.crew_id = c.id and g.file_id = x and g.withdrawn_at is null)) then
+    raise exception 'The files chosen for this person changed since this screen was opened. Reload and choose again' using errcode = '22023';
+  end if;
   update proj_site_file_grants set withdrawn_at = now(), withdrawn_by = auth.uid()
    where crew_id = c.id and withdrawn_at is null and not (file_id = any (v_ids));
   get diagnostics v_withdrawn = row_count;
-  if v_exp is not null then update proj_site_file_grants set expires_at = v_exp where crew_id = c.id and withdrawn_at is null and file_id = any (v_ids) and expires_at is distinct from v_exp; end if;
+  -- RETAINED selections keep their own deadline: saving never rewrites it to the assignment end and never extends or revives it (an expired one stays expired). Only a SHORTER limit applies: an explicit earlier
+  -- end, or an assignment that now ends sooner. New selections (below) take the earlier of the explicit end and the assignment end.
+  if v.status not in ('completed', 'archived') and (p_expires_at is not null or v_end is not null) then
+    update proj_site_file_grants set expires_at = least(expires_at, coalesce(p_expires_at, expires_at), coalesce(v_end, expires_at))
+     where crew_id = c.id and withdrawn_at is null and file_id = any (v_ids) and expires_at > least(expires_at, coalesce(p_expires_at, expires_at), coalesce(v_end, expires_at));
+  end if;
   insert into proj_site_file_grants (crew_id, project_id, file_id, expires_at, granted_by)
     select c.id, v.id, x, v_exp, auth.uid() from unnest(v_ids) x
     where v_exp is not null and not exists (select 1 from proj_site_file_grants g where g.crew_id = c.id and g.file_id = x and g.withdrawn_at is null);
@@ -367,8 +376,8 @@ end $$;
 revoke all on function proj_site_file_grant_live(uuid, uuid), proj_files_end_shares(), proj_file_share_others(uuid) from public, anon, authenticated;
 revoke all on function proj_file_share_allowed(uuid) from public, anon;
 grant execute on function proj_file_share_allowed(uuid) to authenticated;
-revoke all on function proj_site_file_select(uuid, uuid[], timestamptz), proj_site_file_selection(uuid), proj_my_site_files(), proj_site_file_open(uuid), proj_file_share_authorise(uuid, uuid, boolean), proj_file_shares_list(uuid) from public, anon;
-grant execute on function proj_site_file_select(uuid, uuid[], timestamptz), proj_site_file_selection(uuid), proj_my_site_files(), proj_site_file_open(uuid), proj_file_share_authorise(uuid, uuid, boolean), proj_file_shares_list(uuid) to authenticated;
+revoke all on function proj_site_file_select(uuid, uuid[], timestamptz, uuid[]), proj_site_file_selection(uuid), proj_my_site_files(), proj_site_file_open(uuid), proj_file_share_authorise(uuid, uuid, boolean), proj_file_shares_list(uuid) from public, anon;
+grant execute on function proj_site_file_select(uuid, uuid[], timestamptz, uuid[]), proj_site_file_selection(uuid), proj_my_site_files(), proj_site_file_open(uuid), proj_file_share_authorise(uuid, uuid, boolean), proj_file_shares_list(uuid) to authenticated;
 revoke all on function proj_file_share_begin(uuid, uuid, text, text, integer), proj_file_share_confirm(uuid, uuid, text, boolean, boolean, boolean), proj_file_share_fail(uuid, uuid, text),
                        proj_file_share_withdraw(uuid, uuid, text), proj_file_share_revoked(uuid, uuid), proj_file_shares_to_revoke(uuid), proj_file_share_note_ref(uuid, uuid, text) from public, anon, authenticated;
 do $$ begin

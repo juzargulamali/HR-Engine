@@ -8,6 +8,9 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2027-01-02 (Microsoft 365 files: draft PR #156 follow-up, site deadlines and sharing history) | draft PR #156 | row 133 edited in place (unpublished, never applied)
+* Site-only files: saving a smaller selection keeps each retained deadline (shortens only, never extends or revives); a stale screen cannot bring back withdrawn access. Outside sharing history: other links are matched by file id and recipient, not by file name. Detail: section 11 of `modules/m365-file-governance-and-migration.md`. Staff guidance updated; JARVIS knowledge rebuilt. Not run: hosted database, live Microsoft.
+
 ### 2027-01-02 (Microsoft 365 files: final corrections before the draft PR) | draft PR (own branch, see the PR) | migrations rows 132 to 134 edited (still unpublished, never applied; row 135 unused)
 * D10: the 30-day review accepts only a complete verification bound to the reviewed items (reviewed manifest required, drift stops the command, per-row binding, recomputed findings). D5: site files open only from the assignment start (site time zone). D7: expired shares free their slots, an equivalent active share is reused (nothing re-sent, end date not moved), ending one of several links names the others that still work.
 * New internal function `proj_file_share_others` (row 133; listed in `m365gov_20_verify_readonly.sql` as not callable by signed-in users). Staff guidance updated (site technician timing, outside sharing reuse and ending); generated JARVIS knowledge rebuilt.

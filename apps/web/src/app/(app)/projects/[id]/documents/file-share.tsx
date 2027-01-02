@@ -20,7 +20,7 @@ export async function FileSharePanel({ projectId, finished }: { projectId: strin
   for (const f of choices) {
     const r = await listFileShares(f.id);
     if (r.error !== null) { failed = true; break; }
-    for (const s of r.shares) history.push({ ...s, fileName: f.name });
+    for (const s of r.shares) history.push({ ...s, fileId: f.id, fileName: f.name });
   }
   history.sort((a, b) => b.expiresAt.localeCompare(a.expiresAt));
   return (

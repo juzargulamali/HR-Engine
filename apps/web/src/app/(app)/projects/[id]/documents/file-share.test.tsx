@@ -33,11 +33,22 @@ describe("Share a file outside the company (panel)", () => {
     expect(out).toContain("Could not load the sharing history"); expect(out).not.toContain("Nothing has been shared"); expect(out).toContain("nothing new can be shared"); expect(out).not.toContain("Recipient e-mail");
   });
   it("two live links to one person are each marked, a link waiting for removal says so, and an ended one says others still work", () => {
-    const row = (id: string, state: string, revokePending = false) => ({ shareId: id, fileName: "plan.pdf", recipient: "ada@example.test", revision: "r1", expiresAt: "2027-02-01T00:00:00Z", state, revokePending });
+    const row = (id: string, state: string, revokePending = false) => ({ shareId: id, fileId: "file-1", fileName: "plan.pdf", recipient: "ada@example.test", revision: "r1", expiresAt: "2027-02-01T00:00:00Z", state, revokePending });
     const out = renderToStaticMarkup(<ShareFileForm projectId="p" files={[]} canShare={false} history={[row("a", "active"), row("b", "active"), row("c", "withdrawn", true)]} />);
     expect(out.match(/another link to this person also work/g)).toHaveLength(2);
     expect(out).toContain("link removal waiting"); expect(out).toContain("2 other links to this person still work");
     const solo = renderToStaticMarkup(<ShareFileForm projectId="p" files={[]} canShare={false} history={[row("a", "active")]} />);
     expect(solo).not.toMatch(/also work|still work/);
+  });
+  it("other links are matched by file identity: identical file names for two files never count for each other; a second live link to the same file still does", () => {
+    const row = (id: string, fileId: string, state: string, revision = "r1") => ({ shareId: id, fileId, fileName: "plan.pdf", recipient: "ada@example.test", revision, expiresAt: "2027-02-01T00:00:00Z", state, revokePending: false });
+    const apart = renderToStaticMarkup(<ShareFileForm projectId="p" files={[]} canShare={false} history={[row("a", "file-1", "active"), row("b", "file-2", "active")]} />);
+    expect(apart).not.toMatch(/another link|other links|also work|still work/);                                  // two different files, same name and person: each has only its own link
+    const ended = renderToStaticMarkup(<ShareFileForm projectId="p" files={[]} canShare={false} history={[row("a", "file-1", "withdrawn"), row("b", "file-2", "active")]} />);
+    expect(ended).not.toMatch(/still work/);                                                                       // ending file 1's only link does not imply access through file 2
+    const same = renderToStaticMarkup(<ShareFileForm projectId="p" files={[]} canShare={false} history={[row("a", "file-1", "active", "r1"), row("b", "file-1", "active", "r2"), row("c", "file-2", "active")]} />);
+    expect(same.match(/another link to this person also work/g)).toHaveLength(2);                                  // two live links to file 1 across revisions, file 2 not counted
+    const endedWithOther = renderToStaticMarkup(<ShareFileForm projectId="p" files={[]} canShare={false} history={[row("a", "file-1", "withdrawn"), row("b", "file-1", "active", "r2"), row("c", "file-1", "expired", "r3")]} />);
+    expect(endedWithOther.match(/another link to this person still work/g)).toHaveLength(2);                       // the ended and the expired entry both say one live link remains
   });
 });

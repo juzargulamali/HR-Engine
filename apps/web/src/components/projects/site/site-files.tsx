@@ -49,7 +49,8 @@ export function SiteFilesPanel({ projectId, activityId, people, finished }: { pr
               )}
               <Button type="button" size="sm" disabled={busy} aria-label={`Save files for ${nameOf(c.userId)}`} onClick={async () => {
                 setBusy(true); setError(null); setMsg(null);
-                const r = await selectSiteFiles(projectId, c.crewId, [...(ticked[c.crewId] ?? [])]);
+                // the files this screen showed as chosen when it was loaded: the database refuses to bring back one that was withdrawn since
+                const r = await selectSiteFiles(projectId, c.crewId, [...(ticked[c.crewId] ?? [])], undefined, c.files.filter((f) => f.selected).map((f) => f.id));
                 setBusy(false);
                 if (r.error !== null) return setError(r.error);
                 setMsg(`Saved for ${nameOf(c.userId)}.`); await load(true); router.refresh();

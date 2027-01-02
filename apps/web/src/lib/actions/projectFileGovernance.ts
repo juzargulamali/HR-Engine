@@ -107,9 +107,9 @@ export async function setFileAssignee(projectId: string, userId: string, active:
 }
 
 /** D5: the files a site-only technician is shown for ONE assignment (read-only, until the assignment ends or the chosen date). An empty list withdraws the selection. */
-export async function selectSiteFiles(projectId: string, crewId: string, fileIds: string[], expiresAt?: string): Promise<R<{ added: number }>> {
-  if (!uuid.safeParse(projectId).success || !uuid.safeParse(crewId).success || fileIds.length > 20 || !fileIds.every((f) => uuid.safeParse(f).success)) return { error: "Choose up to 20 files." };
-  const { data, error } = await (await db()).rpc("proj_site_file_select", { p_crew: crewId, p_file_ids: fileIds, p_expires_at: expiresAt ?? null });
+export async function selectSiteFiles(projectId: string, crewId: string, fileIds: string[], expiresAt?: string, baseline?: string[]): Promise<R<{ added: number }>> {
+  if (!uuid.safeParse(projectId).success || !uuid.safeParse(crewId).success || fileIds.length > 20 || !fileIds.every((f) => uuid.safeParse(f).success) || (baseline !== undefined && (baseline.length > 200 || !baseline.every((f) => uuid.safeParse(f).success)))) return { error: "Choose up to 20 files." };
+  const { data, error } = await (await db()).rpc("proj_site_file_select", { p_crew: crewId, p_file_ids: fileIds, p_expires_at: expiresAt ?? null, p_baseline: baseline ?? null });
   if (error) return { error: friendlyProjectError(error.message) };
   revalidatePath(`/projects/${projectId}`, "layout");
   return { error: null, added: Number((data as { added?: number } | null)?.added ?? 0) };
