@@ -39,12 +39,13 @@ async function copyOf(port: CloudFilePort, itemId: string, versionId: string, fo
 }
 
 export async function issueShare(d: { db: ShareDb; files: CloudFilePort; share: SharePort; actor: string; shareFolderId: string }, a: { fileId: string; recipient: string; key: string; days?: number; itemId: string; revisionId: string; safeName: string }):
-  Promise<{ ok: true; shareId: string; expiresAt: string; address: string | null; repeat: boolean } | (Fail & { unclear?: true })> {
+  Promise<{ ok: true; shareId: string; expiresAt: string; address: string | null; repeat: boolean; reused: boolean } | (Fail & { unclear?: true })> {
   const recipient = a.recipient.trim().toLowerCase();
   const begun = await d.db.rpc("proj_file_share_begin", { p_actor: d.actor, p_file: a.fileId, p_recipient: a.recipient, p_key: a.key, p_days: a.days ?? 7 });
   if (begun.error) return { ok: false, message: plain(begun.error.message) };
-  const b = begun.data as { share_id: string; repeat: boolean; status: string; expires_at: string; provider_ref: string | null };
-  if (b.repeat && b.status === "active") return { ok: true, shareId: b.share_id, expiresAt: b.expires_at, address: null, repeat: true };      // the address is never returned twice
+  const b = begun.data as { share_id: string; repeat: boolean; reused?: boolean; status: string; expires_at: string; provider_ref: string | null };
+  // an equivalent share that is already active is reused: nothing is asked of the provider, no second invitation, the end date is not moved and the address is never returned twice
+  if (b.repeat && b.status === "active") return { ok: true, shareId: b.share_id, expiresAt: b.expires_at, address: null, repeat: true, reused: b.reused === true };      // the address is never returned twice
   if (b.repeat && b.status !== "pending") return { ok: false, message: SHARE_MESSAGES.unavailable };
   const note = (ref: string | null) => d.db.rpc("proj_file_share_note_ref", { p_actor: d.actor, p_share: b.share_id, p_ref: ref });
   const fail = async (ref: string | null): Promise<Fail> => { await d.db.rpc("proj_file_share_confirm", { p_actor: d.actor, p_share: b.share_id, p_provider_ref: ref, p_recipient_bound: false, p_expiry_enforced: false, p_revocable: false }); return { ok: false, message: SHARE_MESSAGES.notEnforced }; };
@@ -75,7 +76,7 @@ export async function issueShare(d: { db: ShareDb; files: CloudFilePort; share: 
     const ends = !!seen.expiresAt && Date.parse(seen.expiresAt) <= Date.parse(b.expires_at) + 60_000;
     const c = await d.db.rpc("proj_file_share_confirm", { p_actor: d.actor, p_share: b.share_id, p_provider_ref: ref, p_recipient_bound: bound, p_expiry_enforced: ends, p_revocable: true });
     if (c.error || (c.data as { outcome?: string })?.outcome !== "active") { await revokeQuietly(d, b.share_id, ref!); return { ok: false, message: SHARE_MESSAGES.notEnforced }; }
-    return { ok: true, shareId: b.share_id, expiresAt: b.expires_at, address, repeat: false };
+    return { ok: true, shareId: b.share_id, expiresAt: b.expires_at, address, repeat: false, reused: false };
   } catch (e) {
     // a lost or failed provider answer after the link exists: the share stays PENDING with its link recorded; the same key reads it back and finishes or removes it
     void e;
@@ -86,13 +87,14 @@ async function revokeQuietly(d: { db: ShareDb; share: SharePort; actor: string }
   try { await d.share.revoke(ref); await d.db.rpc("proj_file_share_revoked", { p_actor: d.actor, p_share: shareId }); } catch { /* stays on the revoke list */ }
 }
 
-export async function withdrawShare(d: { db: ShareDb; share: SharePort; actor: string }, shareId: string, reason = "withdrawn"): Promise<{ ok: true; revoked: boolean } | Fail> {
+export async function withdrawShare(d: { db: ShareDb; share: SharePort; actor: string }, shareId: string, reason = "withdrawn"): Promise<{ ok: true; revoked: boolean; othersActive: number; othersEnd: string | null } | Fail> {
   const w = await d.db.rpc("proj_file_share_withdraw", { p_actor: d.actor, p_share: shareId, p_reason: reason });
   if (w.error) return { ok: false, message: plain(w.error.message) };
-  const r = w.data as { provider_ref: string | null; revoke_pending: boolean };
-  if (!r.provider_ref || !r.revoke_pending) return { ok: true, revoked: true };
-  try { await d.share.revoke(r.provider_ref); await d.db.rpc("proj_file_share_revoked", { p_actor: d.actor, p_share: shareId }); return { ok: true, revoked: true }; }
-  catch { return { ok: true, revoked: false }; }            // withdrawn in the OS at once; the provider revocation is retried from the list below
+  const r = w.data as { provider_ref: string | null; revoke_pending: boolean; others_active?: number; others_end?: string | null };
+  const others = { othersActive: Number(r.others_active ?? 0), othersEnd: r.others_end ?? null };      // other links to the same person that still work: ending one is never reported as ending all access
+  if (!r.provider_ref || !r.revoke_pending) return { ok: true, revoked: true, ...others };
+  try { await d.share.revoke(r.provider_ref); await d.db.rpc("proj_file_share_revoked", { p_actor: d.actor, p_share: shareId }); return { ok: true, revoked: true, ...others }; }
+  catch { return { ok: true, revoked: false, ...others }; }            // withdrawn in the OS at once; the provider revocation is retried from the list below
 }
 /** The explicit retry for revocations that did not complete (a removal, a lost answer). Not a schedule: it runs when someone with the right calls it. */
 export async function retryRevocations(d: { db: ShareDb; share: SharePort; actor: string }): Promise<{ done: number; left: number }> {

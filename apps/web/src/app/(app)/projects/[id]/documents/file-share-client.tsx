@@ -53,29 +53,29 @@ export function ShareFileForm({ projectId, files, history, historyFailed = false
       {address ? <p className="break-all rounded-md bg-muted p-2 text-os-ui">Link for {who || "the recipient"}, shown once: <span className="select-all">{address}</span></p> : null}
       {historyFailed ? null : history.length === 0 ? <p className="text-os-ui text-muted-foreground">Nothing has been shared outside the company.</p> : (
         <ul className="divide-y divide-border rounded-md border border-border" aria-label="Sharing history">
-          {history.map((s) => <ShareItem key={s.shareId} projectId={projectId} s={s} />)}
+          {history.map((s) => <ShareItem key={s.shareId} projectId={projectId} s={s} others={history.filter((x) => x.shareId !== s.shareId && x.state === "active" && x.recipient === s.recipient && x.fileName === s.fileName).length} />)}
         </ul>
       )}
     </div>
   );
 }
 
-function ShareItem({ projectId, s }: { projectId: string; s: ShareRow }) {
+function ShareItem({ projectId, s, others }: { projectId: string; s: ShareRow; others: number }) {
   const router = useRouter(); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const live = s.state === "active" || s.state === "pending";
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
       <span className="min-w-0"><span className="block break-words font-medium">{s.fileName}</span>
-        <span className="text-os-ui text-muted-foreground">{s.recipient} · {STATE[s.state] ?? s.state} · to {day(s.expiresAt)}{s.revokePending ? " · link removal waiting" : ""}</span></span>
-      {live || s.revokePending ? (
-        <span className="inline-flex flex-col items-start gap-1">
+        <span className="text-os-ui text-muted-foreground">{s.recipient} · {STATE[s.state] ?? s.state} · to {day(s.expiresAt)}{s.revokePending ? " · link removal waiting" : ""}{others > 0 && s.state !== "active" ? ` · ${others === 1 ? "another link" : `${others} other links`} to this person still work` : others > 0 ? ` · ${others === 1 ? "another link" : `${others} other links`} to this person also work` : ""}</span></span>
+      <span className="inline-flex flex-col items-start gap-1">
+        {live || s.revokePending ? (
           <Button type="button" size="sm" variant="outline" disabled={busy} aria-label={`End sharing of ${s.fileName} with ${s.recipient}`} onClick={async () => {
             setBusy(true); setMsg(null); const r = await withdrawFileShare(projectId, s.shareId); setBusy(false);
             if (r.error !== null) return setMsg({ ok: false, text: r.error }); setMsg({ ok: true, text: r.message }); router.refresh();
           }}>{busy ? "Ending…" : "End sharing"}</Button>
-          {msg ? <span role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-os-ui text-muted-foreground" : "text-os-ui text-destructive"}>{msg.text}</span> : null}
-        </span>
-      ) : null}
+        ) : null}
+        {msg ? <span role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-os-ui text-muted-foreground" : "text-os-ui text-destructive"}>{msg.text}</span> : null}
+      </span>
     </li>
   );
 }

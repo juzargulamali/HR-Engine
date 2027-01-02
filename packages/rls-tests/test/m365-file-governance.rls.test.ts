@@ -413,6 +413,77 @@ describe("Microsoft 365 files: assignees, site selections, removal, completion, 
     expect((await call<Row[]>(U.pm, `proj_file_shares_list('${f}')`)).find((s) => s.share_id === first.share_id)!.state).toBe("expired");
   });
 
+  // ---- D7: expiry, equivalent shares, overlapping links ----
+  const share = (file: string, to: string, key: string, by = U.pm) => svc<Row>(by, `proj_file_share_begin('${by}', '${file}', '${to}', '${key}', 7)`);
+  const activate = async (id: string, by = U.pm) => svc<Row>(by, `proj_file_share_confirm('${by}', '${id}', 'opaque-${id.slice(0, 8)}', true, true, true)`);
+  it("D7: an expired share stops using a live slot (history is kept); ten genuine current shares still stop an eleventh", async () => {
+    const f = await cloud("slots.pdf");
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i++) ids.push((await share(f, `old${i}@example.test`, `slot-old-${i}-aaaa`)).share_id);
+    await expect(share(f, "eleventh@example.test", "slot-old-x-aaaa")).rejects.toThrow(/most shares allowed/);       // ten live ones: the limit holds
+    for (const id of ids.slice(0, 5)) await activate(id);
+    await admin(`update proj_file_shares set issued_at = now() - interval '8 days', expires_at = now() - interval '1 minute' where id = any (array['${ids.join("','")}']::uuid[])`);      // all ten are now past their end
+    const fresh = await share(f, "eleventh@example.test", "slot-old-y-aaaa");                                           // expired entries no longer take a slot
+    expect(fresh).toMatchObject({ repeat: false, status: "pending" });
+    const list = await call<Row[]>(U.pm, `proj_file_shares_list('${f}')`);
+    expect(list).toHaveLength(11);                                                                                      // nothing was deleted: the history still shows all of them
+    expect(list.filter((r) => r.state === "expired")).toHaveLength(5);                                                  // the five that were active read as expired at read time
+    expect((await admin<{ n: number }>(`select count(*)::int n from proj_file_shares where file_id = '${f}'`))[0]!.n).toBe(11);
+    // ten genuine current ones (nine more plus the eleventh's own) hold the limit again
+    for (let i = 0; i < 9; i++) await share(f, `cur${i}@example.test`, `slot-cur-${i}-aaaa`);
+    await expect(share(f, "twelfth@example.test", "slot-cur-z-aaaa")).rejects.toThrow(/most shares allowed/);
+  });
+  it("D7: an equivalent active share (same file revision, recipient, view-only, current eligibility) is reused, never re-sent, extended or swapped for another version", async () => {
+    const f = await cloud("equivalent.pdf");
+    const first = await share(f, "ada@example.test", "equiv-key-1-aaaa"); await activate(first.share_id);
+    const count = async () => (await admin<{ n: number }>(`select count(*)::int n from proj_file_shares where file_id = '${f}'`))[0]!.n;
+    const again = await share(f, "Ada@Example.test", "equiv-key-2-aaaa");                                               // a new key after a reload
+    expect(again).toMatchObject({ reused: true, repeat: true, status: "active", share_id: first.share_id, expires_at: first.expires_at, revision: first.revision });
+    expect(await count()).toBe(1);                                                                                      // no second share, no second invitation, expiry not extended
+    // not equivalent: another person, another version, or an ended or expired one
+    expect((await share(f, "bo@example.test", "equiv-key-3-aaaa")).share_id).not.toBe(first.share_id);
+    await admin(`update proj_file_shares set revision = 'rev-older-1' where id = '${first.share_id}'`);                // the existing link shows an OLDER version than the file's current one
+    const newer = await share(f, "ada@example.test", "equiv-key-4-aaaa");
+    expect(newer.share_id).not.toBe(first.share_id); expect(newer.revision).not.toBe("rev-older-1");                  // the current version is a NEW share; the old link is never given a new version
+    await admin(`update proj_file_shares set revision = '${newer.revision}' where id = '${first.share_id}'`);
+    await svc(U.pm, `proj_file_share_withdraw('${U.pm}', '${first.share_id}')`);
+    expect((await share(f, "ada@example.test", "equiv-key-5-aaaa")).share_id).not.toBe(first.share_id);                // an ended share is never reused
+    // eligibility is checked BEFORE reuse: a removed file, a completed project and a switched-off company all refuse, even with an equivalent active share
+    const g = await cloud("equivalent-2.pdf"); const live = await share(g, "ada@example.test", "equiv-key-6-aaaa"); await activate(live.share_id);
+    await admin(`update proj_projects set status = 'completed' where id = '${P}'`);
+    await expect(share(g, "ada@example.test", "equiv-key-7-aaaa")).rejects.toThrow(/read-only|completed/i);
+    await admin(`update proj_projects set status = 'in_progress' where id = '${P}'`);
+    await admin(`update file_external_sharing_settings set enabled = false where company_id = '${CO.a}'`);
+    await expect(share(g, "ada@example.test", "equiv-key-8-aaaa")).rejects.toThrow(/not switched on/);
+    await admin(`update file_external_sharing_settings set enabled = true where company_id = '${CO.a}'`);
+    // an unfinished request (lost answer) is resumed from a new key by the same issuer; another issuer's unfinished request is not borrowed
+    const h = await cloud("equivalent-3.pdf"); const pend = await share(h, "cy@example.test", "equiv-key-9-aaaa");
+    expect(await share(h, "cy@example.test", "equiv-key-10-aaaa")).toMatchObject({ repeat: true, reused: false, status: "pending", share_id: pend.share_id });
+    await call(U.pm, `proj_file_share_authorise('${P}', '${U.sales}', true)`);
+    expect((await share(h, "cy@example.test", "equiv-key-11-aaaa", U.sales)).share_id).not.toBe(pend.share_id);
+  });
+  it("D7: ending one of several links to the same person says another is still active, and pending revocation stays visible", async () => {
+    const f = await cloud("overlap.pdf");
+    const one = await share(f, "di@example.test", "overlap-1-aaaaaa"); await activate(one.share_id);
+    await admin(`update proj_file_shares set revision = 'rev-older-2' where id = '${one.share_id}'`);                  // a second link, for the file's current version
+    const two = await share(f, "di@example.test", "overlap-2-aaaaaa"); await activate(two.share_id);
+    const w1 = await svc<Row>(U.pm, `proj_file_share_withdraw('${U.pm}', '${one.share_id}')`);
+    expect(w1).toMatchObject({ outcome: "withdrawn", others_active: 1 });
+    expect(new Date(w1.others_end).getTime()).toBe(new Date(two.expires_at).getTime());
+    expect((await call<Row[]>(U.pm, `proj_file_shares_list('${f}')`)).find((r) => r.share_id === two.share_id)).toMatchObject({ state: "active" });      // the other link is untouched
+    const w2 = await svc<Row>(U.pm, `proj_file_share_withdraw('${U.pm}', '${two.share_id}')`);
+    expect(w2).toMatchObject({ outcome: "withdrawn", others_active: 0 });
+    const flag = async (id: string) => (await call<Row[]>(U.pm, `proj_file_shares_list('${f}')`)).find((r) => r.share_id === id)!;
+    expect(await flag(two.share_id)).toMatchObject({ state: "withdrawn", revoke_pending: true });                        // ended here, the provider removal has not been confirmed: shown as waiting
+    await svc(U.pm, `proj_file_share_revoked('${U.pm}', '${two.share_id}')`);
+    expect(await flag(two.share_id)).toMatchObject({ state: "withdrawn", revoke_pending: false });                       // confirmed: no longer waiting
+    // a link whose removal at the provider did not finish stays flagged (nothing pretends it is gone), and a different person's share is never ended by this one
+    await svc(U.pm, `proj_file_share_note_ref('${U.pm}', '${two.share_id}', 'copy-x|perm-x')`).catch(() => undefined);
+    const other = await share(f, "ed@example.test", "overlap-3-aaaaaa"); await activate(other.share_id);
+    await svc(U.pm, `proj_file_share_withdraw('${U.pm}', '${one.share_id}')`);
+    expect((await admin<Row>(`select status from proj_file_shares where id = '${other.share_id}'`))[0]!.status).toBe("active");
+  });
+
   it("D7: removing a file ends its shares, a restore does not revive them, withdrawal leaves an explicit revoke list, and protected or restricted material cannot be shared", async () => {
     const f = await cloud("shared-then-removed.pdf");
     const s = await svc<Row>(U.pm, `proj_file_share_begin('${U.pm}', '${f}', 'a@example.test', 'key-hhhhhhhh', 7)`);

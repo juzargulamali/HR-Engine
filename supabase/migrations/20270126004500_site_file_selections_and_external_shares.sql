@@ -246,7 +246,17 @@ begin
   if r !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' or length(r) > 200 then raise exception 'Enter one valid e-mail address' using errcode = '22023'; end if;
   if p_key is null or length(p_key) not between 8 and 100 then raise exception 'The request could not be identified' using errcode = '22023'; end if;
   if p_days is null or p_days not between 1 and 30 then raise exception 'Choose between 1 and 30 days' using errcode = '22023'; end if;
-  if (select count(*) from proj_file_shares x where x.file_id = f.id and x.status in ('pending', 'active')) >= 10 then raise exception 'This file already has the most shares allowed' using errcode = '53400'; end if;
+  -- an equivalent share that is already in place is REUSED, not repeated: same file, same recipient, the same exact revision, view-only, still current and not being withdrawn. Eligibility was just re-checked above.
+  -- Nothing is sent again, the end date is not moved and another version is never put behind an old link. An unfinished request of the SAME issuer is resumed (a reload or a lost answer), never borrowed from someone else.
+  select * into s from proj_file_shares x
+   where x.file_id = f.id and x.recipient = r and x.revision = f.cloud_revision and x.expires_at > now() and not x.revoke_pending
+     and (x.status = 'active' or (x.status = 'pending' and x.issued_by = p_actor))
+   order by (x.status = 'active') desc, x.issued_at desc limit 1;
+  if found then
+    return jsonb_build_object('share_id', s.id, 'repeat', true, 'reused', s.status = 'active', 'status', s.status, 'revision', s.revision, 'expires_at', s.expires_at, 'provider_ref', s.provider_ref);
+  end if;
+  -- only shares that are still current take one of the ten places: an expired one keeps its history entry but no slot (derived at read time, no cleanup job)
+  if (select count(*) from proj_file_shares x where x.file_id = f.id and x.status in ('pending', 'active') and x.expires_at > now()) >= 10 then raise exception 'This file already has the most shares allowed' using errcode = '53400'; end if;
   insert into proj_file_shares (project_id, file_id, revision, recipient, issued_by, expires_at, idempotency_key)
   values (v.id, f.id, f.cloud_revision, r, p_actor, now() + make_interval(days => p_days), p_key) returning * into s;
   return jsonb_build_object('share_id', s.id, 'repeat', false, 'status', s.status, 'revision', s.revision, 'expires_at', s.expires_at, 'provider_ref', null);
@@ -288,6 +298,14 @@ begin
   update proj_file_shares set status = 'failed', failure_reason = left(coalesce(p_reason, 'provider_error'), 120) where id = p_share and issued_by = p_actor and status = 'pending';
 end $$;
 
+-- Other links to the same person for the same file that still work (active and not past their end): ending one link never says that access ended while another one remains.
+create or replace function proj_file_share_others(p_share uuid)
+returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object('others_active', count(o.*), 'others_end', max(o.expires_at))
+    from proj_file_shares s join proj_file_shares o on o.file_id = s.file_id and o.recipient = s.recipient and o.id <> s.id and o.status = 'active' and o.expires_at > now()
+   where s.id = p_share;
+$$;
+
 -- 3. Withdraw: the issuer, a manager or the Project Manager may end a share; the server then asks the provider to revoke and calls proj_file_share_revoked.
 create or replace function proj_file_share_withdraw(p_actor uuid, p_share uuid, p_reason text default 'withdrawn')
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -297,10 +315,10 @@ begin
   select * into s from proj_file_shares where id = p_share for update;
   if not found then raise exception 'Share not found' using errcode = 'P0002'; end if;
   if not (s.issued_by = p_actor or proj_can_manage(s.project_id)) then raise exception 'Not allowed' using errcode = '42501'; end if;
-  if s.status in ('withdrawn', 'failed') then return jsonb_build_object('outcome', s.status, 'provider_ref', s.provider_ref, 'revoke_pending', s.revoke_pending); end if;
+  if s.status in ('withdrawn', 'failed') then return jsonb_build_object('outcome', s.status, 'provider_ref', s.provider_ref, 'revoke_pending', s.revoke_pending) || proj_file_share_others(s.id); end if;
   update proj_file_shares set status = 'withdrawn', withdrawn_at = now(), withdrawn_by = p_actor, withdrawn_reason = left(coalesce(p_reason, 'withdrawn'), 60), revoke_pending = (s.provider_ref is not null) where id = s.id;
   insert into proj_file_events (project_id, file_id, actor_id, event, detail) values (s.project_id, s.file_id, p_actor, 'share_withdrawn', jsonb_build_object('share_id', s.id));
-  return jsonb_build_object('outcome', 'withdrawn', 'provider_ref', s.provider_ref, 'revoke_pending', s.provider_ref is not null);
+  return jsonb_build_object('outcome', 'withdrawn', 'provider_ref', s.provider_ref, 'revoke_pending', s.provider_ref is not null) || proj_file_share_others(s.id);
 end $$;
 
 create or replace function proj_file_share_revoked(p_actor uuid, p_share uuid)
@@ -346,7 +364,7 @@ begin
                     from proj_file_shares s where s.revoke_pending and s.provider_ref is not null and (s.issued_by = p_actor or proj_can_manage(s.project_id))), '[]'::jsonb);
 end $$;
 
-revoke all on function proj_site_file_grant_live(uuid, uuid), proj_files_end_shares() from public, anon, authenticated;
+revoke all on function proj_site_file_grant_live(uuid, uuid), proj_files_end_shares(), proj_file_share_others(uuid) from public, anon, authenticated;
 revoke all on function proj_file_share_allowed(uuid) from public, anon;
 grant execute on function proj_file_share_allowed(uuid) to authenticated;
 revoke all on function proj_site_file_select(uuid, uuid[], timestamptz), proj_site_file_selection(uuid), proj_my_site_files(), proj_site_file_open(uuid), proj_file_share_authorise(uuid, uuid, boolean), proj_file_shares_list(uuid) from public, anon;

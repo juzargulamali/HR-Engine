@@ -154,6 +154,7 @@ export async function openSiteFile(fileId: string): Promise<FileAddress> {
  * stand-in, switched on explicitly and never in a hosted environment, so on a real system the honest answer is "not connected" and nothing is shared. `key` identifies ONE attempt: repeating it after an
  * unclear outcome reads back what was started and never sends a second invitation.
  */
+const endDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export async function shareProjectFile(projectId: string, fileId: string, recipient: string, key: string): Promise<R<{ message: string; address: string | null; unclear: boolean }>> {
   if (!uuid.safeParse(projectId).success || !uuid.safeParse(fileId).success) return { error: "Missing file." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipient.trim()) || recipient.length > 200) return { error: "Enter the recipient's e-mail address." };
@@ -172,7 +173,9 @@ export async function shareProjectFile(projectId: string, fileId: string, recipi
     { fileId, recipient, key, itemId: f.data.cloud_item_id as string, revisionId: f.data.cloud_revision as string, safeName });
   if (!r.ok) return "unclear" in r && r.unclear ? { error: null, message: r.message, address: null, unclear: true } : { error: r.message };
   revalidatePath(`/projects/${projectId}/documents`);
-  return { error: null, message: SHARE_MESSAGES.done, address: r.address, unclear: false };
+  // an equivalent share was already in place: say so, with its real end date. The address was shown once when it was made and is never shown again; nothing new was sent.
+  if (r.repeat) return { error: null, message: `${recipient.trim().toLowerCase()} can already view this version until ${endDay(r.expiresAt)}. Nothing new was sent. The link was shown once when it was made; the entry below is the record.`, address: null, unclear: false };
+  return { error: null, message: `${SHARE_MESSAGES.done.replace("until the end date", `until ${endDay(r.expiresAt)}`)}`, address: r.address, unclear: false };
 }
 
 export type FileShare = { shareId: string; recipient: string; revision: string; expiresAt: string; state: string; revokePending: boolean };
@@ -194,7 +197,8 @@ export async function withdrawFileShare(projectId: string, shareId: string): Pro
   const r = await withdrawShare({ db: adm as unknown as ShareDb, share: provider?.share ?? noProvider, actor: auth.user.id }, shareId);
   if (!r.ok) return { error: r.message };
   revalidatePath(`/projects/${projectId}/documents`);
-  return { error: null, message: r.revoked ? "Sharing ended. The link no longer works." : "Sharing ended here. Removing the link at Microsoft could not be done just now; it is kept on the list to retry." };
+  const more = r.othersActive > 0 ? ` The same person still has ${r.othersActive === 1 ? "another link" : `${r.othersActive} other links`} to this file${r.othersEnd ? `, the latest until ${endDay(r.othersEnd)}` : ""}. End ${r.othersActive === 1 ? "it" : "those"} too to stop all of their access.` : "";
+  return { error: null, message: (r.revoked ? "This link no longer works." : "This link is ended here. Removing it at Microsoft could not be done just now; it is kept on the list to retry and shows as waiting.") + more };
 }
 
 

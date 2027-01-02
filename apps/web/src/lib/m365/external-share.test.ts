@@ -43,6 +43,20 @@ describe("D7 external share: success only when the provider proves the binding",
     expect(await issueShare({ db, files: files(), share: port({}, rec), actor: "u1", shareFolderId: "sf" }, A)).toMatchObject({ ok: true, repeat: true, address: null });
     expect(rec).toEqual([]);
   });
+  it("an equivalent share that is already active is reused: no provider call, no second invitation, no address, the recorded end date", async () => {
+    const { db, calls } = fakeDb({ proj_file_share_begin: () => ({ data: { share_id: "s-old", repeat: true, reused: true, status: "active", expires_at: EXP, provider_ref: "copy1|perm1" } }) });
+    const rec: string[] = [];
+    expect(await issueShare({ db, files: files(), share: port({}, rec), actor: "u1", shareFolderId: "sf" }, { ...A, key: "k-new-after-reload" }))
+      .toEqual({ ok: true, shareId: "s-old", expiresAt: EXP, address: null, repeat: true, reused: true });
+    expect(rec).toEqual([]);                                                                        // nothing asked of the provider: no copy, link, invitation or revoke
+    expect(calls.map((c) => c.fn)).toEqual(["proj_file_share_begin"]);                              // and nothing recorded as new
+  });
+  it("ending one of several links reports the others that still work, and never hides an unfinished removal", async () => {
+    const { db } = fakeDb({ proj_file_share_withdraw: () => ({ data: { outcome: "withdrawn", provider_ref: "i|p", revoke_pending: true, others_active: 2, others_end: EXP } }) });
+    expect(await withdrawShare({ db, share: port(), actor: "u1" }, "s1")).toEqual({ ok: true, revoked: true, othersActive: 2, othersEnd: EXP });
+    const bad: SharePort = { ...port(), revoke: async () => { throw new CloudError("unavailable", "x"); } };
+    expect(await withdrawShare({ db, share: bad, actor: "u1" }, "s1")).toEqual({ ok: true, revoked: false, othersActive: 2, othersEnd: EXP });
+  });
   it("stops at the database with a plain message when sharing is off or the person may not share", async () => {
     const off = fakeDb({ proj_file_share_begin: () => ({ error: { message: "External sharing is not switched on for this company." } }) });
     expect(await issueShare({ db: off.db, files: files(), share: port(), actor: "u1", shareFolderId: "sf" }, A)).toEqual({ ok: false, message: SHARE_MESSAGES.off });
@@ -56,10 +70,10 @@ describe("D7 external share: success only when the provider proves the binding",
   });
   it("withdraw ends it in the OS at once and revokes at the provider; a failed revoke is kept on the retry list", async () => {
     const { db } = fakeDb(); const rec: string[] = [];
-    expect(await withdrawShare({ db, share: port({}, rec), actor: "u1" }, "s1")).toEqual({ ok: true, revoked: true });
+    expect(await withdrawShare({ db, share: port({}, rec), actor: "u1" }, "s1")).toMatchObject({ ok: true, revoked: true, othersActive: 0 });
     expect(rec).toEqual(["revoke:i|p"]);
     const bad: SharePort = { ...port(), revoke: async () => { throw new CloudError("unavailable", "x"); } };
-    expect(await withdrawShare({ db, share: bad, actor: "u1" }, "s1")).toEqual({ ok: true, revoked: false });
+    expect(await withdrawShare({ db, share: bad, actor: "u1" }, "s1")).toMatchObject({ ok: true, revoked: false });
     const list = fakeDb({ proj_file_shares_to_revoke: () => ({ data: [{ share_id: "s1", provider_ref: "i|p" }, { share_id: "s2", provider_ref: "j|q" }] }) });
     const partial: SharePort = { ...port(), revoke: async (r) => { if (r === "j|q") throw new CloudError("throttled", "x"); } };
     expect(await retryRevocations({ db: list.db, share: partial, actor: "u1" })).toEqual({ done: 1, left: 1 });

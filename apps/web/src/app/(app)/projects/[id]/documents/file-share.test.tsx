@@ -7,6 +7,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: h.al
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/components/workspace/states", () => ({ LoadError: ({ what }: { what: string }) => <p>Could not load {what}.</p> }));
 import { FileSharePanel } from "./file-share";
+import { ShareFileForm } from "./file-share-client";
 
 const html = async (finished = false) => { const el = await FileSharePanel({ projectId: "p", finished }); return el ? renderToStaticMarkup(el) : ""; };
 
@@ -30,5 +31,13 @@ describe("Share a file outside the company (panel)", () => {
     h.shares.mockResolvedValue({ error: "The sharing history could not be loaded." });
     const out = await html(true);
     expect(out).toContain("Could not load the sharing history"); expect(out).not.toContain("Nothing has been shared"); expect(out).toContain("nothing new can be shared"); expect(out).not.toContain("Recipient e-mail");
+  });
+  it("two live links to one person are each marked, a link waiting for removal says so, and an ended one says others still work", () => {
+    const row = (id: string, state: string, revokePending = false) => ({ shareId: id, fileName: "plan.pdf", recipient: "ada@example.test", revision: "r1", expiresAt: "2027-02-01T00:00:00Z", state, revokePending });
+    const out = renderToStaticMarkup(<ShareFileForm projectId="p" files={[]} canShare={false} history={[row("a", "active"), row("b", "active"), row("c", "withdrawn", true)]} />);
+    expect(out.match(/another link to this person also work/g)).toHaveLength(2);
+    expect(out).toContain("link removal waiting"); expect(out).toContain("2 other links to this person still work");
+    const solo = renderToStaticMarkup(<ShareFileForm projectId="p" files={[]} canShare={false} history={[row("a", "active")]} />);
+    expect(solo).not.toMatch(/also work|still work/);
   });
 });
