@@ -85,7 +85,7 @@ export function SimplificationSections({ load, today }: { load: Simplification; 
           <CardContent><ul className="space-y-4">{payments.map((t) => (
             <li key={t.employee_id} data-actionable className={row}>
               <p><Link className="text-primary hover:underline" href={`/employees/${t.employee_id}?tab=compensation#settlement-payment`}>Reimbursement payment to confirm: {t.employee_name}</Link></p>
-              <p className="text-muted-foreground">{t.claims} reimbursement{t.claims === 1 ? "" : "s"} of a reopened final settlement. Finance needs to confirm payment.</p>
+              <p className="text-muted-foreground">{t.claims} reimbursement{t.claims === 1 ? "" : "s"} of a final settlement. Finance needs to confirm payment.</p>
             </li>
           ))}</ul></CardContent></Card>
       ) : null}

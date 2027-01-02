@@ -1,7 +1,8 @@
 -- Approvals and alerts (rows 128 to 131). READ ONLY. Run after applying. Every row must say OK.
 with e(fn, after) as (values
   ('public._pay_change_view(uuid,uuid)', '400f8be3431cff6ac2dac10c0c2116e8'),
-  ('public._rpt_rows(text,uuid[],uuid[],uuid[],date,date)', '0a98e2f2ac6722af32c4e862f78031c5'),
+  ('public._rpt_columns(text)', 'ca93e4e52e94f7aa1873a6e8a192945c'),
+  ('public._rpt_rows(text,uuid[],uuid[],uuid[],date,date)', '44b971d2d2c8ec8c5486da13c909fea9'),
   ('public.approval_decide_internal(uuid,approval_decision,text,uuid,text)', 'a1a242a9737ec699af3616ea4321a949'),
   ('public.claim_not_owed_reason(uuid)', '0bcee0b7e1e21794ad11eba9f9230dc7'),
   ('public.expense_may_read_object(text)', '6844010c7cccd2adda109ca7d437db34'),
@@ -27,12 +28,12 @@ with e(fn, after) as (values
   ('public.expense_founder_clear(uuid,integer,text)'), ('public.expense_direct_reserve(uuid)'), ('public.expense_direct_proof(uuid,date,text,text,text,uuid)'), ('public.expense_direct_confirm(uuid,uuid)'),
   ('public.expense_direct_release(uuid,text)'), ('public.expense_direct_reconcile(uuid,boolean,text,uuid)'), ('public.expense_direct_unsure(uuid,text)'), ('public.expense_reversal_report(uuid,numeric,date,text,text,text)'),
   ('public.expense_reversal_review(uuid,text,text)'), ('public.expense_reversal_repay(uuid,text)'), ('public.expense_direct_list()'), ('public.approvals_oversight()'), ('public.approval_chain(uuid[])'),
-  ('public.final_settlement_payment_answer(uuid,uuid,text,text)'), ('public.final_settlement_payment_checks(uuid)'), ('public.final_settlement_payment_tasks()')
-), t(n) as (values ('hr_self_clock_proposals'), ('recovery_alert_reconciliations'), ('expense_founder_clearances'), ('expense_direct_reservations'), ('expense_direct_proofs'), ('expense_payment_reversals'), ('leave_sole_hr_requests'), ('final_settlement_claim_answers'))
+  ('public.final_settlement_payment_answer(uuid,uuid,text,text)'), ('public.final_settlement_payment_checks(uuid)'), ('public.final_settlement_payment_tasks()'), ('public.final_settlement_correction_raise(uuid,text,text)'), ('public.final_settlement_correction_review(uuid,text,text,text)')
+), t(n) as (values ('hr_self_clock_proposals'), ('recovery_alert_reconciliations'), ('expense_founder_clearances'), ('expense_direct_reservations'), ('expense_direct_proofs'), ('expense_payment_reversals'), ('leave_sole_hr_requests'), ('final_settlement_claim_answers'), ('final_settlement_claim_corrections'), ('final_settlement_correction_reviews'))
 select row_no, check_name, case when ok then 'OK' else 'STOP' end as result from (
   select 1 as row_no, 'replaced functions are the new versions: ' || coalesce((select string_agg(e.fn, ', ') from e where (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure(e.fn)) is distinct from e.after), 'all') as check_name,
          not exists (select 1 from e where (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure(e.fn)) is distinct from e.after) as ok
-  union all select 2, 'the eight new tables exist, closed to signed-in and anonymous roles, with row security',
+  union all select 2, 'the ten new tables exist, closed to signed-in and anonymous roles, with row security',
          (select bool_and(to_regclass('public.' || t.n) is not null and (select relrowsecurity from pg_class where oid = to_regclass('public.' || t.n))
              and not has_table_privilege('authenticated', to_regclass('public.' || t.n), 'select, insert, update, delete')
              and not has_table_privilege('anon', to_regclass('public.' || t.n), 'select, insert, update, delete')) from t)
@@ -42,8 +43,8 @@ select row_no, check_name, case when ok then 'OK' else 'STOP' end as result from
          (select count(*) from pg_trigger where not tgisinternal and tgname = 'recovery_alert_settle' and tgenabled <> 'D') = 4
          and (select count(*) from pg_trigger where not tgisinternal and tgname in ('expense_reserved_payment_guard', 'expense_a_reserved_payroll_guard', 'expense_held_stage_guard') and tgenabled <> 'D') = 3
          and (select count(*) from pg_trigger where not tgisinternal and tgname in ('leave_sole_hr_mark', 'leave_sole_hr_reassign_guard') and tgenabled <> 'D') = 2
-  union all select 6, 'final settlement holds are on: reservations, run submission and unchangeable payment answers',
-         (select count(*) from pg_trigger where not tgisinternal and tgname in ('expense_direct_reservation_settlement_guard', 'fs_settlement_run_guard', 'fs_claim_answers_guard') and tgenabled <> 'D') = 3
+  union all select 6, 'final settlement holds are on: reservations, run submission and unchangeable payment answers and corrections',
+         (select count(*) from pg_trigger where not tgisinternal and tgname in ('expense_direct_reservation_settlement_guard', 'fs_settlement_run_guard', 'fs_claim_answers_guard', 'fs_claim_corrections_guard', 'fs_correction_reviews_guard') and tgenabled <> 'D') = 5
   union all select 5, 'the approved job title passes the guard only through its trigger condition',
          pg_get_triggerdef((select oid from pg_trigger where tgname = 'employees_guard_self_update' and tgrelid = 'public.employees'::regclass)) like '%_approved_title_write%'
 ) x order by row_no;

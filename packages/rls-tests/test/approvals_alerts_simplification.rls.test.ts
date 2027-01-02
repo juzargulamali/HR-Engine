@@ -878,8 +878,11 @@ describe("row 131: a Finance employee's own expense", () => {
       expect(next.figures.claims.payable_amount).toBe(0);
       expect(ids(next.figures.claims.held)).toEqual([t.x.claim_id]);
       expect(next.unresolved.map((i: Row) => i.code)).not.toContain("claims_payment_unconfirmed");
-      await approveSettlement(t.who.employeeId).catch(() => undefined);
-      expect(await lines(t.x.claim_id)).toEqual([]);
+      const last = await approveSettlement(t.who.employeeId);
+      expect(last).toMatchObject({ id: next.id, status: "approved" });
+      expect(last.figures.claims).toMatchObject({ payable_amount: 0, approved_not_on_run: [] });
+      expect(ids(last.figures.claims.held)).toEqual([t.x.claim_id]);
+      expect([await state(t.x.claim_id), await lines(t.x.claim_id)]).toEqual(["settlement_paid", []]);
     });
 
     it("replaced by saving changed figures: the earlier approval's claims are held, and a verified unpaid one is owed once", async () => {
@@ -955,6 +958,181 @@ describe("row 131: a Finance employee's own expense", () => {
         await b;
         const owed = (await state(t.other.claim_id)) === "in_final_settlement" ? 1 : 0;
         expect([owed, (await lines(t.other.claim_id)).length]).toEqual(first === "approval" ? [1, 0] : [0, 1]);
+      }
+    });
+
+    const checks = (employee: string, who: Person = finance) => value<Row>(who, "final_settlement_payment_checks($1)", [employee]);
+    const tasksFor = async (who: Person, employee: string) => (await value<Row[]>(who, "final_settlement_payment_tasks()")).filter((x) => x.employee_id === employee).map((x) => x.claims);
+    const raise = (who: Person, answerId: string, reason = "The wrong claim was marked", evidence = "Bank statement FIC-77 reread") =>
+      value<string>(who, "final_settlement_correction_raise($1, $2, $3)", [answerId, reason, evidence]);
+    const review = (who: Person, id: string, outcome: string, note = "Compared with the bank statement", reconciliation: string | null = null) =>
+      value<string>(who, "final_settlement_correction_review($1, $2, $3, $4)", [id, outcome, note, reconciliation]);
+    const inForce = async (employee: string, claimId: string) => ((await checks(employee)).answered as Row[]).find((a) => a.claim_id === claimId && a.in_force)!;
+    const history = (claimId: string) => admin(`select answer, amount::float8 as amount, currency, decided_by, correction_id is not null as corrected from final_settlement_claim_answers where claim_id = '${claimId}' order by seq`);
+    const finPerson = () => newPerson(COMPANY_AE, "AE", ["finance"]);
+    /** Two claims of the same value, date and version, told apart only by what they are for. */
+    async function twins() {
+      const who = await newPerson(COMPANY_AE, "AE");
+      await db.seed(`insert into compensation_details (employee_id, effective_from, base_salary, currency, created_by) select id, hire_date, 9000, 'AED', '${hr.userId}' from employees where id = '${who.employeeId}' and not exists (select 1 from compensation_details where employee_id = '${who.employeeId}')`);
+      await db.seed(`update employees set employment_status = 'terminated', termination_date = '${today}' where id = '${who.employeeId}'`);
+      const transport = await legacy(who.employeeId, 500), materials = await legacy(who.employeeId, 500);
+      await db.seed(`set session_replication_role = replica; update reimbursement_claim_lines set description = 'Transport to the site' where claim_id = '${transport}'; update reimbursement_claim_lines set description = 'Materials for the stand' where claim_id = '${materials}'; set session_replication_role = origin`);
+      const v1 = await approveSettlement(who.employeeId);
+      return { who, transport, materials, v1 };
+    }
+
+    it("two claims alike in amount, date and version are named apart, answered apart and reported apart", async () => {
+      const t = await twins();
+      await reopen(t.v1.id);
+      const asked = (await checks(t.who.employeeId)).open as Row[];
+      expect(new Set(asked.map((c) => [c.amount, c.claim_date, c.version_no].join())).size).toBe(1);
+      expect(Object.fromEntries(asked.map((c) => [c.claim_id, [c.description, c.can_view]]))).toEqual({ [t.transport]: ["Transport to the site", true], [t.materials]: ["Materials for the stand", true] });
+      await answer(finance, t.v1.id, t.transport, "paid", "Bank reference FIC-910");
+      await answer(finance, t.v1.id, t.materials, "unpaid", "Nothing left the account");
+      expect(((await checks(t.who.employeeId)).answered as Row[]).map((a) => [a.claim_id, a.description, a.answer])).toEqual([[t.transport, "Transport to the site", "paid"], [t.materials, "Materials for the stand", "unpaid"]]);
+      const v2 = await save(t.who.employeeId);
+      expect([v2.figures.claims.payable_amount, ids(v2.figures.claims.approved_not_on_run), ids(v2.figures.claims.held)]).toEqual([500, [t.materials], [t.transport]]);
+      const rows = (await value<Row>(finance, "rpt_report('reimbursements', $1, $2, '{}'::jsonb, 'screen', 200, 0)", [today, today])).rows as Row[];
+      expect(Object.fromEntries(rows.filter((r) => [t.transport, t.materials].includes(r.claim_ref)).map((r) => [r.claim_ref, r.status]))).toEqual({ [t.transport]: "Paid with the final settlement", [t.materials]: "Outstanding" });
+    });
+
+    it("after a version settled as unpaid, reopening the next one puts the question back to the first reopener", async () => {
+      const t = await twins();
+      const a = await finPerson(), b = await finPerson();
+      await value(a, "final_settlement_reopen($1, $2)", [t.v1.id, "Redoing the figures."]);
+      expect(await tasksFor(a, t.who.employeeId)).toEqual([]); // the reopener of an open question stays out
+      await expect(answer(a, t.v1.id, t.materials, "unpaid")).rejects.toThrow(/another Finance person/);
+      await answer(b, t.v1.id, t.materials, "unpaid", "Nothing left the account");
+      await answer(b, t.v1.id, t.transport, "unpaid", "Nothing left the account");
+      const v2 = await approveSettlement(t.who.employeeId);
+      expect(v2.figures.claims.payable_amount).toBe(1000);
+      await reopen(v2.id);
+      const mineNow = (await checks(t.who.employeeId, a)).open as Row[];
+      expect(mineNow.map((c) => [c.can_answer, c.reopened_by_you, c.version_no])).toEqual([[true, false, v2.version_no], [true, false, v2.version_no]]);
+      expect(await tasksFor(a, t.who.employeeId)).toEqual([2]); // one task, two claims
+      expect(await answer(a, v2.id, t.transport, "paid", "Bank reference FIC-911")).toBe("paid");
+      expect(await tasksFor(a, t.who.employeeId)).toEqual([1]);
+    });
+
+    it("a wrong paid is corrected by a second person: held at once, released once, both answers kept", async () => {
+      const t = await twins();
+      const second = await finPerson();
+      await reopen(t.v1.id);
+      await answer(finance, t.v1.id, t.transport, "paid", "Bank reference FIC-912"); // an answer recorded before any correction
+      await answer(finance, t.v1.id, t.materials, "paid", "Bank reference FIC-913");
+      const row = await inForce(t.who.employeeId, t.materials);
+      expect(row).toMatchObject({ answer: "paid", can_correct: true });
+      for (const who of [hr, ceo, t.who, await newPerson(COMPANY_OTHER, "AE", ["finance"])]) await expect(raise(who, row.answer_id)).rejects.toThrow(/Only Finance/);
+      await expect(raise(finance, row.answer_id, "short")).rejects.toThrow(/Say why/);
+      await expect(raise(finance, row.answer_id, "The wrong claim was marked", "x")).rejects.toThrow(/reference/);
+      const id = await raise(finance, row.answer_id); // the original answerer may raise it
+      expect(await raise(finance, row.answer_id)).toBe(id); // a lost reply repeats safely
+      await expect(raise(second, row.answer_id)).rejects.toThrow(/already waiting/);
+      expect([await state(t.materials), await state(t.transport)]).toEqual(["settlement_unconfirmed", "settlement_paid"]);
+      const runId = await runPayroll();
+      expect(await lines(t.materials)).toEqual([]);
+      await expect(byHand(runId, t.who.employeeId, t.materials, 500)).rejects.toThrow(/Finance needs to confirm/);
+      await expect(payments(t.materials, 500)).rejects.toThrow(/Finance needs to confirm/);
+      await expect(answer(second, t.v1.id, t.materials, "unpaid")).rejects.toThrow(/correction of this claim is waiting/);
+      // not the person who raised it or whose answer it is (the same person here), nor whoever reopened the version
+      await expect(review(finance, id, "verified")).rejects.toThrow(/Someone else checks/);
+      const both = await newPerson(COMPANY_AE, "AE", ["finance", "hr_admin"]);
+      expect(await tasksFor(finance, t.who.employeeId)).toEqual([]);
+      expect(await tasksFor(second, t.who.employeeId)).toEqual([1]);
+      expect((await checks(t.who.employeeId, second)).corrections[0]).toMatchObject({ status: "waiting", can_review: true, prior_answer: "paid", proposed: "unpaid", blockers: [], description: "Materials for the stand" });
+      expect((await checks(t.who.employeeId, finance)).corrections[0].can_review).toBe(false);
+      await expect(review(second, id, "verified", "ok")).rejects.toThrow(/at least 10/);
+      expect(await review(second, id, "unsure", "Part of it may have left")).toBe("unsure");
+      expect([await state(t.materials), await tasksFor(second, t.who.employeeId)]).toEqual(["settlement_unconfirmed", [1]]);
+      const lapsed = await finPerson();
+      await db.seed(`update user_roles set revoked_at = now() where user_id = '${lapsed.userId}'`);
+      await expect(review(lapsed, id, "verified")).rejects.toThrow(/Only Finance/);
+      // two reviewers at the same moment: one decision stands
+      const outcomes = await Promise.all([second, both].map((who) => db.asUserCommit(who.userId, (q) => (q as Query)("select final_settlement_correction_review($1, 'verified', 'Compared with the bank statement', null)", [id])).then(() => "ok", (e: Error) => e.message)));
+      expect(outcomes.filter((o) => o === "ok")).toHaveLength(1);
+      expect(outcomes.find((o) => o !== "ok")).toMatch(/already decided/);
+      expect(await state(t.materials)).toBeNull();
+      const kept = await history(t.materials);
+      expect(kept.map((h: Row) => [h.answer, h.amount, h.currency, h.corrected])).toEqual([["paid", 500, "AED", false], ["unpaid", 500, "AED", true]]);
+      expect(kept[0]!.decided_by).toBe(finance.userId);
+      await runPayroll();
+      await runPayroll();
+      expect(await lines(t.materials)).toEqual([{ employee_id: t.who.employeeId, amount: 500, currency: "AED" }]);
+      expect(await lines(t.transport)).toEqual([]);
+      await expect(raise(finance, row.answer_id)).rejects.toThrow(/no longer the answer in force/);
+      await expect(db.seed(`update final_settlement_claim_corrections set reason = 'x' where id = '${id}'`)).rejects.toThrow(/never changed/);
+      await expect(db.seed(`delete from final_settlement_correction_reviews where correction_id = '${id}'`)).rejects.toThrow(/never changed/);
+    });
+
+    it("a wrong unpaid is corrected to paid, after the settlement that took the claim is reopened; a rejected correction changes nothing", async () => {
+      const t = await twins();
+      const second = await finPerson(), third = await finPerson();
+      await reopen(t.v1.id);
+      await answer(finance, t.v1.id, t.transport, "unpaid", "Nothing left the account");
+      await answer(finance, t.v1.id, t.materials, "unpaid", "Nothing left the account");
+      const v2 = await approveSettlement(t.who.employeeId);
+      expect(v2.figures.claims.payable_amount).toBe(1000);
+      // rejected: the earlier answer stands, and the claim stays owed once by version 2
+      const no = await raise(second, (await inForce(t.who.employeeId, t.transport)).answer_id);
+      expect(await state(t.transport)).toBe("settlement_unconfirmed");
+      expect((await view(t.who.employeeId)).latest_out_of_date).toBe(true);
+      await expect(review(second, no, "rejected")).rejects.toThrow(/Someone else checks/); // nobody decides their own proposal
+      await expect(review(finance, no, "rejected")).rejects.toThrow(/Someone else checks/); // nor the person whose answer it corrects
+      expect(await review(third, no, "rejected", "The statement shows nothing")).toBe("rejected");
+      expect([await state(t.transport), (await inForce(t.who.employeeId, t.transport)).answer]).toEqual(["in_final_settlement", "unpaid"]);
+      expect((await view(t.who.employeeId)).latest_out_of_date).toBe(false);
+      // verified to paid: the approved version 2 still counts the money, so it is named and reopened first
+      const yes = await raise(second, (await inForce(t.who.employeeId, t.materials)).answer_id);
+      expect(((await checks(t.who.employeeId, third)).corrections as Row[]).find((c) => c.correction_id === yes)!.blockers).toEqual([expect.objectContaining({ hard: true, record: expect.stringContaining(`version ${v2.version_no} is approved`) })]);
+      await expect(review(third, yes, "verified")).rejects.toThrow(/Reopen that version/);
+      await reopen(v2.id);
+      expect(await review(third, yes, "verified")).toBe("verified");
+      expect([await state(t.materials), await state(t.transport)]).toEqual(["settlement_paid", "settlement_unconfirmed"]);
+      const v3 = await save(t.who.employeeId);
+      expect([v3.figures.claims.payable_amount, ids(v3.figures.claims.held)]).toEqual([0, [t.materials, t.transport].sort()]);
+      await runPayroll();
+      expect([await lines(t.materials), await lines(t.transport)]).toEqual([[], []]);
+    });
+
+    it("later records are shown and respected: a payment record blocks release until reversed; a sent line needs a written reconciliation", async () => {
+      const t = await twins();
+      const second = await finPerson();
+      await reopen(t.v1.id);
+      await answer(finance, t.v1.id, t.transport, "paid", "Bank reference FIC-914");
+      await answer(finance, t.v1.id, t.materials, "paid", "Bank reference FIC-915");
+      const runId = await runPayroll();
+      await db.seed(`set session_replication_role = replica; insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id, is_manual, created_by) values ('${runId}', '${t.who.employeeId}', 'reimbursement', 500, 'AED', 'reimbursement_claim', '${t.transport}', false, '${hr.userId}');
+        update payroll_export_runs set sent_at = now() where id = '${runId}';
+        insert into expense_payments (claim_id, payee_employee_id, paid_on, amount, currency, reference, evidence_path, recorded_by) values ('${t.materials}', '${t.who.employeeId}', '${today}', 500, 'AED', 'FIC-OUT', 'fictional/proof', '${second.userId}'); set session_replication_role = origin`);
+      const blocked = await raise(finance, (await inForce(t.who.employeeId, t.materials)).answer_id);
+      await expect(review(second, blocked, "verified", "Compared with the bank statement", "Looked at both records")).rejects.toThrow(/Reverse that record/);
+      await db.seed(`set session_replication_role = replica; update expense_payments set reversed_at = now(), reversed_by = '${second.userId}', reversal_reason = 'Recorded in error' where claim_id = '${t.materials}'; set session_replication_role = origin`);
+      expect(await review(second, blocked, "verified")).toBe("verified");
+      expect(await state(t.materials)).toBeNull();
+      const sent = await raise(finance, (await inForce(t.who.employeeId, t.transport)).answer_id);
+      expect(((await checks(t.who.employeeId, second)).corrections as Row[]).find((c) => c.correction_id === sent)!.blockers).toEqual([expect.objectContaining({ hard: false, record: expect.stringContaining("Sent does not prove payment") })]);
+      await expect(review(second, sent, "verified")).rejects.toThrow(/Write down what you reconciled/);
+      expect(await review(second, sent, "verified", "Compared with the bank statement", "Bank shows the run line unpaid; payroll pays it once")).toBe("verified");
+      expect(await state(t.transport)).toBeNull();
+      await runPayroll();
+      // the sent line is kept and stays the only line
+      expect(await lines(t.transport)).toEqual([{ employee_id: t.who.employeeId, amount: 500, currency: "AED" }]);
+      expect(await lines(t.materials)).toHaveLength(1);
+    });
+
+    it("with no independent Finance person the correction stays held and says who is missing", async () => {
+      const t = await twins();
+      await reopen(t.v1.id);
+      await answer(finance, t.v1.id, t.materials, "paid", "Bank reference FIC-916");
+      const id = await raise(finance, (await inForce(t.who.employeeId, t.materials)).answer_id);
+      const others = (await admin(`select id from user_roles where role = 'finance' and revoked_at is null and user_id <> '${finance.userId}'`)).map((r: Row) => `'${r.id}'`).join(",");
+      await db.seed(`update user_roles set revoked_at = now() where id in (${others})`);
+      try {
+        expect((await checks(t.who.employeeId)).corrections[0]).toMatchObject({ status: "waiting", can_review: false, finance_names: null });
+        expect([await state(t.materials), await tasksFor(finance, t.who.employeeId)]).toEqual(["settlement_unconfirmed", [1]]); // the other claim is still unanswered
+        await expect(review(finance, id, "verified")).rejects.toThrow(/Someone else checks/);
+      } finally {
+        await db.seed(`update user_roles set revoked_at = null where id in (${others})`);
       }
     });
 

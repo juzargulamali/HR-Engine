@@ -757,16 +757,17 @@ A leaver's Final settlement card is on their Compensation tab. It is an estimate
 - id: people-settlement-reimbursements
 - area: people
 - status: published
-- keywords: already paid; finance needs to confirm payment; included in final settlement; reopened settlement
+- keywords: already paid; finance needs to confirm payment; included in final settlement; reopened settlement; correct answer
 - links: Employees -> /employees
 - screens: /employees/[id]
 
 A reimbursement that an approved final settlement includes is paid no other way. If that version is reopened or replaced, the reimbursement is held until Finance says whether it was paid. Reopening does not mean it was unpaid.
 
 1. While the version is approved it shows Included in final settlement. Payroll does not add it, and it cannot be paid directly or recorded as paid.
-2. After a reopening it shows Finance needs to confirm payment. Finance of the company answers on the person's Compensation tab: not the person owed, and not whoever reopened the version.
-3. Answer Have these reimbursements already been paid? for each one. Yes, paid keeps it out of every payment. No, unpaid (say what you checked) lets payroll or a new version pay it once. Unsure keeps it held to answer later.
-4. If nobody can answer, a System Administrator gives another person the Finance role for that company.
+2. After a reopening it shows Finance needs to confirm payment. Finance of the company answers on the person's Compensation tab: not the person owed, and not whoever reopened a version still unanswered.
+3. For each claim, named by what it was for and its reference, answer Yes, paid, No, unpaid (say what you checked) or Unsure. Yes keeps it out of every payment; no lets it be paid once; unsure keeps it held.
+4. A wrong yes or no: under Payment answers, Correct answer. The claim is held until a different Finance person, who did not give that answer, verifies or rejects it. Records shown in the way are reconciled first.
+5. If nobody can answer or check, a System Administrator gives another person the Finance role for that company.
 
 ## Choose the company on Attendance, Payroll and Letters
 - id: people-work-company

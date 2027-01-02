@@ -73,6 +73,7 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
             Claim — {claim.currency} {claimAmount(claim.total_amount)}
           </h1>
           <p className="text-muted-foreground">{claim.claim_date}</p>
+          <p className="break-all text-sm text-muted-foreground">Claim reference {claim.id}</p>
         </div>
         <div className="space-y-0.5 text-right">
           <StatusBadge status={claim.status} />

@@ -7,7 +7,6 @@ import {
   CLAIM_HOLD_TEXT,
   isPaymentChecks,
   totalsByCurrency,
-  type SettlementPaymentChecks,
   isSettlementView,
   money,
   nextStep,
@@ -22,7 +21,7 @@ import {
 import { SettlementRateForm } from "./settlement-rate-form";
 import { AcknowledgePolandExcessButton } from "./acknowledge-poland-excess-button";
 import { ConfirmPolandManualReconciliationButton } from "./confirm-poland-manual-reconciliation-button";
-import { SettlementPaymentAnswerForm } from "./settlement-payment-forms";
+import { PaymentChecks } from "./settlement-payment-checks";
 import { ApproveSettlementForm, FinanceCheckForm, MethodValidationForm, ReopenSettlementForm, SaveSettlementVersionForm } from "./settlement-statement-forms";
 
 // Saudi Arabia and Poland use a daily rate entered for the person (termination_settlement_inputs); every other country uses the divisor a reviewer validated.
@@ -196,55 +195,6 @@ export async function FinalSettlementSection({ employeeId, countryCode }: { empl
   );
 }
 
-/** "Have these reimbursements already been paid?" Shown only while a reopened version leaves claims unanswered; the answers stay as history. */
-function PaymentChecks({ employeeId, checks, finance }: { employeeId: string; checks: SettlementPaymentChecks; finance: boolean }) {
-  const { open, answered } = checks;
-  if (open.length === 0 && answered.length === 0) return null;
-  return (
-    <div className="space-y-3" id="settlement-payment" data-testid="settlement-payment">
-      {open.length > 0 ? (
-        <div className="space-y-3 rounded-md border border-warning/50 p-3 text-sm">
-          <p className="font-medium">Have these reimbursements already been paid?</p>
-          <p className="text-muted-foreground">
-            An approved version included them and was then reopened, which does not show whether they were paid. {totalsByCurrency(open)} is held from every payment until Finance answers. Payment itself is checked outside OS.
-          </p>
-          <ul className="space-y-3">
-            {open.map((c) => {
-              const label = `${money(c.amount, c.currency)}, claim of ${c.claim_date}`;
-              return (
-                <li key={c.claim_id} className="space-y-2 border-t border-border pt-3" data-testid={`settlement-payment-${c.claim_id}`}>
-                  <p><span className="font-medium">{label}</span> <span className="text-muted-foreground">(version {c.version_no})</span></p>
-                  {c.last_answer === "unsure" ? <p className="text-muted-foreground">{c.last_by} answered unsure on {when(c.last_at)}{c.last_note ? `: ${c.last_note}` : "."}</p> : null}
-                  {c.can_answer ? (
-                    <SettlementPaymentAnswerForm key={`${c.claim_id}-${c.last_at ?? ""}`} employeeId={employeeId} statementId={c.statement_id} claimId={c.claim_id} label={label} unpaidBlocked={c.unpaid_blocked} />
-                  ) : (
-                    <p data-testid="settlement-payment-waiting">
-                      Finance needs to confirm payment. {c.reopened_by_you && finance ? "You reopened the version, so another Finance person answers. " : ""}
-                      {c.finance_names ? `Who can answer: ${c.finance_names}.` : "No independent Finance person is available. A System Administrator gives the Finance role for this company to another person."}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ) : null}
-      {answered.length > 0 ? (
-        <details className="rounded-md border border-border p-3 text-sm" data-testid="settlement-payment-history">
-          <summary className="cursor-pointer font-medium">Payment answers ({answered.length})</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            {answered.map((a, n) => (
-              <li key={`${a.claim_id}-${n}`}>
-                {money(a.amount, a.currency)}: {a.answer === "paid" ? "already paid" : "not paid"}, recorded by {a.by} on {when(a.at)} (version {a.version_no}){a.note ? `: ${a.note}` : "."}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-    </div>
-  );
-}
-
 function ItemList({ items }: { items: SettlementItem[] }) {
   return (
     <ul className="mt-1 list-disc space-y-1 pl-5">
@@ -279,6 +229,7 @@ function ClaimRows({ title, note, claims, testId }: { title: string; note: strin
           <li key={c.id}>
             {money(c.amount, c.currency)}, claim of {c.claim_date}
             {c.hold ? `. ${CLAIM_HOLD_TEXT[c.hold] ?? "Held"}` : c.run ? `, on the ${runLabel(c.run)}${c.run.sent_at ? ` (sent ${when(c.run.sent_at)})` : " (not sent yet)"}` : c.status === "approved" ? "" : " (not decided yet)"}
+            <span className="block break-all text-muted-foreground">Claim reference {c.id}</span>
           </li>
         ))}
       </ul>

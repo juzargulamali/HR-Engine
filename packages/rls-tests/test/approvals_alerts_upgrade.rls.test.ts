@@ -123,6 +123,18 @@ describe("upgrade from row 119", () => {
     await expect(run(other, "select final_settlement_payment_answer($1, $2, 'unpaid', 'Nothing was transferred')", [leaverVersion, held])).resolves.toBeDefined();
     expect(await state(held)).toBeNull();
     expect(await history()).toEqual(kept); // the answer rewrites no version, claim, line or payment
+    // a wrong answer already on record is corrected by a second person; applying row 131 again keeps both, and an unfinished correction stays held
+    const answers = async () => admin(`select answer, correction_id is not null as corrected from final_settlement_claim_answers where claim_id = '${held}' order by seq`);
+    const [first] = await admin<{ id: string }>(`select id from final_settlement_claim_answers where claim_id = '${held}' order by seq`);
+    const raised = (await run(other, "select final_settlement_correction_raise($1, 'Recorded against the wrong claim', 'Statement FIC-55 reread') as id", [first!.id]))[0]!.id;
+    await apply();
+    expect([await state(held), await answers()]).toEqual(["settlement_unconfirmed", [{ answer: "unpaid", corrected: false }]]);
+    const third = await fx.newPerson(COMPANY_AE, "AE", ["finance"]);
+    await run(third, "select final_settlement_correction_review($1, 'verified', 'Compared with the bank statement', null)", [raised]);
+    await apply();
+    expect([await state(held), await answers()]).toEqual(["settlement_paid", [{ answer: "unpaid", corrected: false }, { answer: "paid", corrected: true }]]);
+    expect(await history()).toEqual(kept);
+    expect(await results("20_verify_readonly")).toEqual([]);
     before = await preserved();
   });
 

@@ -2485,14 +2485,16 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "already paid",
       "finance needs to confirm payment",
       "included in final settlement",
-      "reopened settlement"
+      "reopened settlement",
+      "correct answer"
     ],
     "summary": "A reimbursement that an approved final settlement includes is paid no other way. If that version is reopened or replaced, the reimbursement is held until Finance says whether it was paid. Reopening does not mean it was unpaid.",
     "steps": [
       "While the version is approved it shows Included in final settlement. Payroll does not add it, and it cannot be paid directly or recorded as paid.",
-      "After a reopening it shows Finance needs to confirm payment. Finance of the company answers on the person's Compensation tab: not the person owed, and not whoever reopened the version.",
-      "Answer Have these reimbursements already been paid? for each one. Yes, paid keeps it out of every payment. No, unpaid (say what you checked) lets payroll or a new version pay it once. Unsure keeps it held to answer later.",
-      "If nobody can answer, a System Administrator gives another person the Finance role for that company."
+      "After a reopening it shows Finance needs to confirm payment. Finance of the company answers on the person's Compensation tab: not the person owed, and not whoever reopened a version still unanswered.",
+      "For each claim, named by what it was for and its reference, answer Yes, paid, No, unpaid (say what you checked) or Unsure. Yes keeps it out of every payment; no lets it be paid once; unsure keeps it held.",
+      "A wrong yes or no: under Payment answers, Correct answer. The claim is held until a different Finance person, who did not give that answer, verifies or rejects it. Records shown in the way are reconciled first.",
+      "If nobody can answer or check, a System Administrator gives another person the Finance role for that company."
     ],
     "links": [
       {

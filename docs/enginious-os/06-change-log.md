@@ -11,6 +11,9 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 ### 2027-01-02 (Final settlement and reimbursements: one obligation for each claim) | draft pull request | row 131
 * Every reimbursement an approved final settlement includes, ordinary or reversed, is paid no other way: not by payroll generation or a line added by hand, a direct payment, a recorded payment or another settlement. This replaces the narrower reversed-expense rule below.
 * Reopening a version (by hand, or by saving changed figures) holds its claims until independent Finance answers, claim by claim: paid, unpaid (with what was checked) or unsure. Answers are kept and never edited. Older approved and reopened versions are covered without rewriting them.
+* Claims in the question, its history and corrections are named by a short description and their whole claim reference, also on the claim page and the Reimbursements report, with View claim where the reader may open it.
+* A reopener of an older version is no longer left out once that version was settled as unpaid: page, action and task lists use one rule.
+* A wrong paid or unpaid answer can be corrected: company Finance raises it with a reason and what was checked, the claim is held, and a different Finance person verifies, rejects or keeps it held. Earlier answers stay; later payroll, settlement and payment records are shown and must be cleared or reconciled first.
 * A run prepared earlier with such a claim cannot be submitted or marked sent; generating it again leaves the claim out. Owner file `approvals_alerts_25_settlement_overlap_readonly.sql` lists possible double payments for reconciliation outside OS.
 * Test only: the released-dates leave case now places its fictional dates from the database date (its fixed September dates had aged out of the 93-day list).
 * **Status:** proposed on the draft pull request; not merged, not deployed, no hosted database involved.

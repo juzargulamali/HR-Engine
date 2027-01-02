@@ -1,7 +1,8 @@
 -- Approvals and alerts (rows 128 to 131). READ ONLY. Run before applying. Every row must say OK; any STOP means apply nothing and send the result.
 with e(fn, before, after) as (values
   ('public._pay_change_view(uuid,uuid)', 'ba7391dbd4eb5e745e364921982c70dc', '400f8be3431cff6ac2dac10c0c2116e8'),
-  ('public._rpt_rows(text,uuid[],uuid[],uuid[],date,date)', 'a61107d90ae37ca1dcc04ed424494af3', '0a98e2f2ac6722af32c4e862f78031c5'),
+  ('public._rpt_columns(text)', '8836271b48b6c790fea197c45aab481b', 'ca93e4e52e94f7aa1873a6e8a192945c'),
+  ('public._rpt_rows(text,uuid[],uuid[],uuid[],date,date)', 'a61107d90ae37ca1dcc04ed424494af3', '44b971d2d2c8ec8c5486da13c909fea9'),
   ('public.approval_decide_internal(uuid,approval_decision,text,uuid,text)', 'b87ac1f8cd51d5ed0601fad055a17482', 'a1a242a9737ec699af3616ea4321a949'),
   ('public.claim_not_owed_reason(uuid)', '21695de6e1cd2f6ae65147aba05c8b9c', '0bcee0b7e1e21794ad11eba9f9230dc7'),
   ('public.expense_may_read_object(text)', 'b1e52b60d26e81741e2dcef47a1adcf9', '6844010c7cccd2adda109ca7d437db34'),

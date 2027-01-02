@@ -31,7 +31,7 @@ export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today:
   const open = !["cleared", "rejected", "withdrawn"].includes(x.stage);
   const returned = x.events.filter((e) => e.action === "returned" || e.action === "rejected").at(-1);
   const rows: [string, React.ReactNode][] = [
-    ["Claimant", x.claimant], ["Entered by", x.recorded_by], ["Job", x.job], ["Date of expense", x.expense_date], ["What for", x.purpose],
+    ["Claim reference", x.claim_id], ["Claimant", x.claimant], ["Entered by", x.recorded_by], ["Job", x.job], ["Date of expense", x.expense_date], ["What for", x.purpose],
     ["Paid by", { employee: "The claimant's own money", company_card: "Company card", company_bill: "Company bill", advance: "Cash advance" }[x.paid_by]],
     [x.share ? "Your part" : "Amount", x.amount == null ? null : money(x.currency, x.amount)],
     ["To reimburse", x.payable_amount != null && x.payable_currency !== x.currency ? `${money(x.payable_currency, x.payable_amount)}${x.fx ? ` (rate ${x.fx.rate}, ${x.fx.source}, ${x.fx.date})` : ""}` : null],

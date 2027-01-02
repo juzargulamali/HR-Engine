@@ -283,8 +283,44 @@ describe("Final settlement: the reviewed statement", () => {
 describe("reimbursements of a reopened version", () => {
   beforeEach(() => { checks = none; });
   const ask = (over: Record<string, unknown> = {}) => ({ claim_id: "c1", statement_id: "s1", version_no: 1, claim_date: "2026-11-02", amount: 500, currency: "AED", last_answer: null, last_note: null, last_by: null, last_at: null,
-    can_answer: true, reopened_by_you: false, finance_names: "Fin Second", unpaid_blocked: null, ...over });
-  const withOpen = (open: unknown[]) => { checks = () => row({ open, answered: [] }); };
+    can_answer: true, reopened_by_you: false, finance_names: "Fin Second", unpaid_blocked: null, description: "Transport to the site", can_view: true, ...over });
+  const withOpen = (open: unknown[]) => { checks = () => row({ open, answered: [], corrections: [] }); };
+  const financeView = () => render(view({ viewer: { is_hr: false, is_finance: true } }));
+  const given = (over: Record<string, unknown> = {}) => ({ answer_id: "a1", claim_id: "c1", version_no: 1, claim_date: "2026-11-02", amount: 500, currency: "AED", description: "Transport to the site", can_view: true,
+    answer: "paid", note: "Bank reference FIC-1", by: "Fin One", at: "2026-12-01T08:00:00Z", by_correction: false, in_force: true, can_correct: true, ...over });
+  const fix = (over: Record<string, unknown> = {}) => ({ correction_id: "k1", claim_id: "c1", version_no: 1, claim_date: "2026-11-02", amount: 500, currency: "AED", description: "Transport to the site", can_view: true,
+    prior_answer: "paid", proposed: "unpaid", reason: "Wrong claim marked", evidence: "Statement reread", raised_by: "Fin One", raised_at: "2026-12-02T08:00:00Z", answered_by: "Fin One", status: "waiting",
+    reviews: [], can_review: true, finance_names: "Fin Second", blockers: [], ...over });
+
+  it("two claims of the same amount, date and version read apart, on screen and to a screen reader, with View only where permitted", async () => {
+    withOpen([ask(), ask({ claim_id: "c2", description: "Materials for the stand", can_view: false })]);
+    const html = await financeView();
+    for (const words of ["Transport to the site", "Materials for the stand", "Claim reference c1", "Claim reference c2"]) expect(text(html)).toContain(words);
+    expect(html).toContain(`Has the reimbursement of ${money(500, "AED")}, Materials for the stand, claim of 2026-11-02, reference c2 already been paid?`);
+    expect(html.match(/href="\/reimbursements\/c1"[^>]*target="_blank"|target="_blank"[^>]*href="\/reimbursements\/c1"/g)).toHaveLength(1);
+    expect(html).not.toContain('href="/reimbursements/c2"');
+  });
+
+  it("Correct answer sits only beside the answer in force, and says what it will do", async () => {
+    checks = () => row({ open: [], corrections: [], answered: [given({ answer_id: "a0", answer: "unpaid", in_force: false, can_correct: false }), given()] });
+    const html = await financeView();
+    expect(html.match(/Correct answer</g)).toHaveLength(1);
+    expect(text(html)).toContain("Recorded now: already paid. Proposed: not paid.");
+    expect(text(html)).toContain("held at once, and a different Finance person verifies it");
+    expect(text(html)).toContain("Replaced by a later answer");
+  });
+
+  it("a waiting correction shows what is proposed and in the way; only an eligible person is given the check", async () => {
+    checks = () => row({ open: [], answered: [], corrections: [fix({ blockers: [{ record: "It is on the May 2027 payroll run, marked sent.", step: "Check the bank.", hard: false }] })] });
+    let html = await financeView();
+    expect(text(html)).toContain("Records to reconcile first");
+    expect(text(html)).toContain("What you reconciled");
+    expect(html).toContain('data-testid="settlement-review-form"');
+    checks = () => row({ open: [], answered: [], corrections: [fix({ can_review: false, finance_names: null })] });
+    html = await financeView();
+    expect(html).not.toContain('data-testid="settlement-review-form"');
+    expect(text(html)).toContain("A System Administrator gives the Finance role");
+  });
 
   it("independent Finance is asked claim by claim, with yes, no and unsure", async () => {
     withOpen([ask(), ask({ claim_id: "c2", amount: 40, currency: "USD", unpaid_blocked: "A payment or a sent payroll line is already on record for this claim, so it stays held for reconciliation." })]);
@@ -320,6 +356,7 @@ describe("reimbursements of a reopened version", () => {
   it("a held claim is listed apart from what is available to pay", async () => {
     const shown = text(await render(view({ figures: { claims: { payable_amount: 0, approved_not_on_run: [], included_not_sent: [], sent: [], unresolved: [], held: [{ ...claim("c1", 500, null), hold: "unconfirmed" }] } } })));
     expect(shown).toContain(`Not added: ${money(500, "AED")} paid or included elsewhere, or waiting for Finance`);
+    expect(shown).toContain("Claim reference c1"); // two alike are matched to their answers by it
     expect(shown).toContain("Finance needs to confirm payment");
   });
 });
